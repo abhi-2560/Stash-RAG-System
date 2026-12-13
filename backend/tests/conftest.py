@@ -1,5 +1,6 @@
 import hashlib
 import math
+import os
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -16,12 +17,19 @@ from sqlalchemy.orm import Session
 
 from app.api.query import get_answer_model, get_llm
 from app.auth.clerk import ClerkUnavailable, InvalidToken, get_clerk_users, get_token_verifier
-from app.config import get_settings, sqlalchemy_url
+from app.config import ClerkSettings, GeminiSettings, get_settings, sqlalchemy_url
 from app.db.models import EMBEDDING_DIMENSIONS, Document, Membership, Tenant, User
 from app.db.session import get_session
 from app.main import app
 from app.providers.llm import Generation
 from app.providers.storage import LocalStorage, get_storage
+
+# Tests never see real API keys, whether from .env or the shell. Otherwise a test that needs
+# one passes on a developer's machine and fails in CI, or calls a real service.
+for settings in (ClerkSettings, GeminiSettings):
+    settings.model_config["env_file"] = None
+for name in ("CLERK_SECRET_KEY", "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "GEMINI_API_KEY"):
+    os.environ.pop(name, None)
 
 BACKEND = Path(__file__).parents[1]
 TEST_DB = "raglab_test"

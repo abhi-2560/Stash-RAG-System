@@ -242,7 +242,7 @@ The other modules in the planned layout don't exist yet. Create each one when it
 - There are no automated browser tests in the repo. The checks above were one-off scripts.
 - A second real user. Only the super admin account has ever signed in.
 - **The judge has not been compared with a person.** On 20 constructed answers with known grades it agreed on 100% for faithfulness and 85% for correctness. Its correctness mistakes were all one step too lenient or too strict, around "partial".
-- **The GitHub workflow has never run on GitHub**, only its steps locally. The full eval job needs a `GEMINI_API_KEY` repository secret.
+- **The GitHub workflow has not been seen passing on GitHub.** Its first run failed at `pytest`: a test needed Clerk keys, which the tests were silently reading from the local `.env`. `tests/conftest.py` now hides real keys from all tests. The `test` job's steps then passed in a Linux (arm64) container from a clean copy. The full eval job needs a `GEMINI_API_KEY` repository secret.
 - The upload progress of a large file on a slow connection: the page shows that it's uploading, but no percentage.
 - **Some Gemini quotas are still unknown.** Seen so far on the free tier: `gemini-3.6-flash` 20 requests a day; `gemini-3.1-flash-lite` 15 requests a minute; `gemini-embedding-001` 30,000 tokens a minute. Daily limits for the models in use were not reached. A full eval makes up to 50 answer and 42 judge calls.
 - Very large documents, many documents at once, and search quality on a real corpus.

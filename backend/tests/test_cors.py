@@ -30,9 +30,8 @@ def test_other_sites_may_not(origin: str) -> None:
     assert "access-control-allow-origin" not in preflight(origin).headers
 
 
-def test_the_frontend_can_read_error_responses() -> None:
+def test_the_frontend_can_read_error_responses(client: TestClient) -> None:
     headers = {"Origin": FRONTEND}
-    client = TestClient(app)
     for response in (
         client.get("/me", headers=headers),
         client.post("/me", headers=headers | {"Content-Length": str(10**9)}),
