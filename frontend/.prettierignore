@@ -1,0 +1,6 @@
+.next
+pnpm-lock.yaml
+openapi.json
+src/lib/api-schema.ts
+next-env.d.ts
+AGENTS.md

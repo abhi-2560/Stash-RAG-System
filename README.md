@@ -9,10 +9,12 @@ Needs Docker and [uv](https://docs.astral.sh/uv/).
 
 ```sh
 cp .env.example .env                     # then add your Clerk and Gemini keys
-docker compose up -d --build --wait      # database, migrations, API, worker
-curl localhost:8000/health               # {"status":"ok"}
+docker compose up -d --build --wait      # database, migrations, API, worker, web
 docker compose exec api python -m app.seed
 ```
+
+Open http://localhost:3001 and sign in. New accounts have no access until the super admin adds
+them to an organization on the Admin page.
 
 API docs: http://localhost:8000/docs. Every endpoint except `/health` needs a Clerk session token.
 
@@ -36,6 +38,15 @@ uv run ruff format . && uv run ruff check .
 docker compose stop api worker           # then run them from source, each in a terminal:
 uv run uvicorn app.main:app --reload
 PYTHONPATH=. uv run procrastinate --app=app.worker.app worker
+```
+
+For the frontend, with [pnpm](https://pnpm.io), from `frontend/`:
+
+```sh
+pnpm install
+docker compose stop web && pnpm dev      # http://localhost:3001
+pnpm lint && pnpm test                   # `pnpm format` fixes formatting
+pnpm gen:api                             # after changing the API
 ```
 
 ## Measure quality

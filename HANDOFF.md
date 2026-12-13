@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-14
 
-**Status: steps 1 (foundation), 2 (auth and tenancy), 3 (ingestion and `/query`), and 4 (evals) are done. Step 5 (frontend) is next and has not been started.** One part of step 4 needs the user: grading a sheet of answers by hand (section 5). Commands are in `README.md`.
+**Status: all five v1 steps are built and checked: foundation, auth and tenancy, ingestion and `/query`, evals, and the frontend.** What remains is for the user: grading a sheet of eval answers, and choosing what comes next (section 5). Commands are in `README.md`.
 
 **Standing rules from the user:**
 - **Never commit or push, and don't offer to.** The user makes all commits.
@@ -172,7 +172,7 @@ rag-lab/                 # contents go in this root directory
 |---|---|
 | `README.md` | Run and development commands |
 | `HANDOFF.md` | This file |
-| `docker-compose.yml` | `db`, one-shot `migrate`, `api`, `worker` |
+| `docker-compose.yml` | `db`, one-shot `migrate`, `api`, `worker`, `web` |
 | `.env.example`, `.gitignore` | Settings template; `.env` is ignored by git |
 | `.env` | Local copy of the template, with development values only |
 | `backend/Dockerfile`, `.dockerignore` | One image for `migrate`, `api`, and `worker` |
@@ -206,7 +206,13 @@ rag-lab/                 # contents go in this root directory
 | `.github/workflows/ci.yml` | Tests and the retrieval gate on every PR; full eval on demand |
 | `backend/app/worker.py` | Procrastinate app; restarts jobs of dead workers, removes old jobs |
 | `backend/app/seed.py` | Default tenant and super admin |
-| `backend/tests/` | 184 tests. Four convert real PDFs and run only with `pytest -m pdf` |
+| `backend/app/openapi.py` | Prints the API description for `pnpm gen:api` |
+| `frontend/src/app/` | Routes: `/`, `/sign-in`, `/sign-up`, `/t/[slug]/chat`, `/t/[slug]/documents`, `/admin` |
+| `frontend/src/components/` | The pages' contents, the header, and shadcn/ui in `ui/` |
+| `frontend/src/lib/` | API client, queries, citation markers, formatting, and their tests |
+| `frontend/openapi.json`, `src/lib/api-schema.ts` | Generated. Run `pnpm gen:api` after changing the API |
+| `frontend/Dockerfile` | Standalone Next.js server |
+| `backend/tests/` | 191 tests. Four convert real PDFs and run only with `pytest -m pdf` |
 
 The other modules in the planned layout don't exist yet. Create each one when its step needs it.
 
@@ -220,7 +226,7 @@ The other modules in the planned layout don't exist yet. Create each one when it
 - The worker ran a real job. After a database outage it exits, Docker restarts it, and jobs run again.
 - Data survives recreating the database container.
 - The seed script creates the default tenant and super admin and can be repeated. Both exist in the local database (super admin: `user_3NPxzZOr7AbXfwGt0NrD6hpsRJV`).
-- All 184 tests pass, including upgrade, full downgrade, and a check that fails if models and migrations drift apart.
+- All 191 backend and 12 frontend tests pass, including upgrade, full downgrade, and a check that fails if models and migrations drift apart.
 
 - With a real Clerk session: the first sign-in creates an ordinary user with no access, the seed script promotes them, and the super admin can then list tenants and open one (with an audit entry). Missing, tampered, and expired tokens get a 401.
 - With real Gemini: PDF, DOCX, HTML, and Markdown files were uploaded, processed, and questioned. Answers cite the right document and page, took 1.1 to 1.8 seconds (12 questions), and were refused when the documents had no answer. A prompt injection inside a document was ignored.
@@ -229,10 +235,15 @@ The other modules in the planned layout don't exist yet. Create each one when it
 - **Eval baseline** (run `74edac40`, prompt v2, 50 questions): recall@5 0.96, MRR 0.85, faithfulness 1.00, correctness 0.98, citation accuracy 1.00, correct refusal 1.00, wrong refusal 0. Median answer time 1.3 s, p95 8.6 s (target: 5 s).
 - The CI steps were simulated on a clean copy with no `.env`, no API key, and an empty database. The gate passed, then failed when search was broken on purpose.
 
+- **The frontend, in a real browser** (headless Chrome, real Clerk sign-in, real Gemini): sign-in redirect, upload with rejected files, live status, questions with citations, refusals, deleting, adding and removing a member, and signing out. Also checked at phone size and in dark mode. What other roles see, and API errors, were checked with faked API responses.
+- Clerk tokens from the browser carry the right origin (`azp`), and the API accepts them.
+
 **Not done or not tested:**
+- There are no automated browser tests in the repo. The checks above were one-off scripts.
+- A second real user. Only the super admin account has ever signed in.
 - **The judge has not been compared with a person.** On 20 constructed answers with known grades it agreed on 100% for faithfulness and 85% for correctness. Its correctness mistakes were all one step too lenient or too strict, around "partial".
 - **The GitHub workflow has never run on GitHub**, only its steps locally. The full eval job needs a `GEMINI_API_KEY` repository secret.
-- **A token from a real browser.** The live check used tokens from Clerk's Backend API, which carry no `azp` (origin) claim. The origin check is covered by tests only; confirm it when the frontend exists (step 5).
+- The upload progress of a large file on a slow connection: the page shows that it's uploading, but no percentage.
 - **Some Gemini quotas are still unknown.** Seen so far on the free tier: `gemini-3.6-flash` 20 requests a day; `gemini-3.1-flash-lite` 15 requests a minute; `gemini-embedding-001` 30,000 tokens a minute. Daily limits for the models in use were not reached. A full eval makes up to 50 answer and 42 judge calls.
 - Very large documents, many documents at once, and search quality on a real corpus.
 - The image has only been built and run on Apple silicon. The lock file selects CPU-only PyTorch for x86 Linux, but that is untested.
@@ -250,7 +261,7 @@ The other modules in the planned layout don't exist yet. Create each one when it
   - `/me` returns 200 with no memberships for someone without access; the frontend shows "no access yet" from that.
   - `/admin` endpoints to create tenants and manage members were added now, because otherwise nobody could be given access.
   - JSON is camelCase. Request bodies reject unknown fields.
-  - The frontend will use port 3001 (`FRONTEND_ORIGINS`), since the user's other project uses 3000. CORS is not set up yet (step 5).
+  - The frontend uses port 3001 (`FRONTEND_ORIGINS`), since the user's other project uses 3000.
 
 - **Clerk Organizations must stay off.** With them on, Clerk kept every session `pending` until the user picked an organization, and our API rejects pending sign-ins. They were turned off on 2026-12-13 with the user's approval. Don't accept `pending` tokens instead: that status also covers other unfinished sign-in steps.
 
@@ -270,11 +281,19 @@ The other modules in the planned layout don't exist yet. Create each one when it
   - `larger-chunks.yaml` (2,400 characters) scored recall@5 0.99 against 0.96. That is two questions, so the default was not changed. Hybrid search and the reranker have not been tried.
   - Recall counts only labelled passages. When a miss turns out to be an unlabelled passage stating the same fact, add it under `also` in the dataset.
 
+- **Frontend (step 5):**
+  - The browser calls the API directly, so `FRONTEND_ORIGINS` controls both CORS and which Clerk tokens are accepted. `NEXT_PUBLIC_API_URL` is fixed when the `web` image is built.
+  - Answers come from a model that has read untrusted documents. They are rendered as Markdown without images, links, or HTML, so an injected answer can't send data to another site. Keep it that way.
+  - Questions and answers on the Ask page live in memory only, and are gone after a reload. They are saved in `queries`, but no endpoint reads them back.
+  - `/t/[slug]` in the address picks the tenant. The UI calls tenants "organizations".
+  - Next.js 16 differs from older versions (`proxy.ts`, Cache Components). Read `frontend/AGENTS.md` first.
+  - `/admin/users` now includes `tenantCount`, which the admin page uses to show who is waiting for access.
+
 **Watch out for:**
 - **Changing search settings, the corpus, or the questions needs three committed files to stay in step**: run the baseline, then `./rag-eval set-baseline` and `./rag-eval cache-export`. CI fails with an explanation otherwise.
 - **Raise `PROMPT_VERSION`, `JUDGE_VERSION`, or `CHUNKER` when editing what they describe.** Runs and indexes are matched by these names. The harness can't notice a forgotten one.
 - **Docling has two silent failures**, both handled in `parsing.py` and tested: it drops the text of tables it takes for pictures (needs `traverse_pictures=True`), and its page breaks skip blank pages, which shifts later page numbers (so pages are exported one at a time). Run `pytest -m pdf` after upgrading it.
-- The super admin gets an audit entry for every request in a tenant they don't belong to. A page that polls document status will fill the log, so consider making the owner a member of their own tenant (step 5).
+- The super admin gets an audit entry for every request in a tenant they don't belong to. The Documents page polls every 3 seconds while a file is processed. To avoid that noise, add yourself as a member of your own tenant on the admin page.
 - `gemini-embedding-001` cuts off text beyond 2,048 tokens. Keep that in mind before raising the chunk size.
 - A change to chunking or the embedding model needs a new index version and re-ingestion. The harness does this for its own corpus, but **there is no command to re-index a real tenant's documents**. Build one before changing the app's defaults.
 - **HNSW indexes:** code must create one partial index per index version, named `chunks_hnsw_v<id>`. The drift check ignores that prefix.
@@ -298,9 +317,12 @@ The other modules in the planned layout don't exist yet. Create each one when it
    - Grade `evals/labels/baseline-74edac40.csv` (last two columns; about an hour). Then run `./rag-eval labels-score 74edac40 evals/labels/baseline-74edac40.csv`. Aim for at least 85% agreement.
    - Skim the questions in `evals/datasets/kubernetes-v1.jsonl`.
 
-5. **Frontend:** Next.js with Clerk, chat page, documents page, basic `/admin` page.
+5. **Frontend: done.**
 
-For step 5: CORS is not set up, the planned frontend port is 3001, and the origin check on Clerk tokens still needs a test from a real browser.
+**Possible next work**, none of it agreed with the user yet:
+- Re-index command for real tenants, needed before changing chunk settings.
+- Deployment to a VM: HTTPS, a Clerk production instance, backups of the `db-data` and `doc-data` volumes, and a paid Gemini key before other organizations upload documents.
+- Question history, streaming answers, hybrid search, the reranker, and more eval questions.
 
 ---
 

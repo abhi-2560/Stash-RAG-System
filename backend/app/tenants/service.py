@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -29,8 +29,15 @@ def create_user(session: Session, *, clerk_user_id: str, email: str) -> User:
     return session.scalars(select(User).where(User.clerk_user_id == clerk_user_id)).one()
 
 
-def list_users(session: Session) -> Sequence[User]:
-    return session.scalars(select(User).order_by(User.created_at, User.id)).all()
+def list_users(session: Session) -> list[tuple[User, int]]:
+    """Everyone who has signed in, with the number of tenants they belong to."""
+    rows = session.execute(
+        select(User, func.count(Membership.tenant_id))
+        .outerjoin(Membership, Membership.user_id == User.id)
+        .group_by(User.id)
+        .order_by(User.created_at, User.id)
+    )
+    return [(user, count) for user, count in rows]
 
 
 def get_tenant(session: Session, slug: str) -> Tenant | None:
