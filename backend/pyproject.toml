@@ -1,0 +1,35 @@
+[project]
+name = "rag-lab-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "alembic>=1.20.1",
+    "fastapi>=0.168.0",
+    "pgvector>=0.5.1",
+    # Pinned: its SQL schema is copied into migrations/sql. Upgrading needs a migration.
+    "procrastinate==3.12.*",
+    "psycopg[binary,pool]>=3.3.10",
+    "pydantic-settings>=2.16.4",
+    "sqlalchemy>=2.1",
+    "uvicorn[standard]>=0.56.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

@@ -1,0 +1,59 @@
+name: rag-lab
+
+# One image for every backend process; only the command differs.
+x-backend: &backend
+  image: rag-lab-backend
+  build: ./backend
+  environment:
+    DATABASE_URL: postgresql://raglab:${POSTGRES_PASSWORD:?copy .env.example to .env}@db:5432/raglab
+
+services:
+  db:
+    image: pgvector/pgvector:1.0.0-pg18
+    environment:
+      POSTGRES_USER: raglab
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}
+      POSTGRES_DB: raglab
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      # Postgres 18 images keep data in a versioned folder under this path.
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      # -h: the temporary server used during first-time setup only listens on a socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "raglab", "-d", "raglab"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    command: alembic upgrade head
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on: &after-migrate
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  worker:
+    <<: *backend
+    command: procrastinate --app=app.worker.app worker
+    depends_on: *after-migrate
+    restart: unless-stopped
+
+volumes:
+  db-data:
