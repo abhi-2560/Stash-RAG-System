@@ -7,7 +7,7 @@ from functools import lru_cache
 import httpx2
 import jwt
 
-from app.config import get_clerk_settings
+from app.config import get_clerk_settings, get_settings
 
 USERS_URL = "https://api.clerk.com/v1/users/"
 # Clerk sits behind a proxy that may reject Python's default User-Agent.
@@ -87,7 +87,7 @@ def get_token_verifier() -> TokenVerifier:
     settings = get_clerk_settings()
     return TokenVerifier(
         issuer=settings.issuer,
-        authorized_parties=settings.authorized_parties,
+        authorized_parties=get_settings().allowed_origins,
         jwks_client=jwt.PyJWKClient(
             f"{settings.issuer}/.well-known/jwks.json", headers=HEADERS, timeout=10
         ),

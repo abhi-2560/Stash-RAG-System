@@ -30,7 +30,7 @@ jobs:
           POSTGRES_DB: raglab
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -h REDACT_IP_ADDRESS -U raglab" --health-interval 3s --health-retries 20
+          --health-cmd "pg_isready -h 127.0.0.1 -U raglab" --health-interval 3s --health-retries 20
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
@@ -50,6 +50,28 @@ jobs:
       - run: ./rag-eval cache-import
       - run: ./rag-eval run evals/configs/baseline.yaml --retrieval-only
       - run: ./rag-eval gate baseline
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_TELEMETRY_DISABLED: 1
+      # A made-up key with the right format (clerk.example.com), enough to build.
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2xlcmsuZXhhbXBsZS5jb20k
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec next typegen
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
 
   full-eval:
     if: github.event_name == 'workflow_dispatch'

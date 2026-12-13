@@ -12,7 +12,7 @@ from jwt.algorithms import RSAAlgorithm
 from pydantic import ValidationError
 
 from app.auth.clerk import ClerkUnavailable, ClerkUsers, InvalidToken, TokenVerifier
-from app.config import ClerkSettings
+from app.config import ClerkSettings, Settings
 
 ISSUER = "https://example.clerk.accounts.dev"
 ORIGIN = "http://localhost:3001"
@@ -118,7 +118,6 @@ def test_users_api_errors(status: int, error: type[Exception]) -> None:
 def settings(monkeypatch, publishable: str, secret: str = "sk_test_x") -> ClerkSettings:
     monkeypatch.setenv("CLERK_SECRET_KEY", secret)
     monkeypatch.setenv("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", publishable)
-    monkeypatch.setenv("FRONTEND_ORIGINS", "http://localhost:3001/, https://app.example.com")
     return ClerkSettings(_env_file=None)
 
 
@@ -129,7 +128,13 @@ def encode(host: str) -> str:
 def test_clerk_settings(monkeypatch) -> None:
     result = settings(monkeypatch, f"pk_test_{encode('example.clerk.accounts.dev$')}")
     assert result.issuer == ISSUER
-    assert result.authorized_parties == {ORIGIN, "https://app.example.com"}
+
+
+def test_allowed_origins() -> None:
+    result = Settings(
+        database_url="postgresql://x", frontend_origins=f"{ORIGIN}/, https://app.example.com,"
+    )
+    assert result.allowed_origins == {ORIGIN, "https://app.example.com"}
 
 
 @pytest.mark.parametrize(

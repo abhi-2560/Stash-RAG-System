@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     database_url: str
     # Uploaded files and their extracted text.
     data_dir: Path = REPO_ROOT / "data"
+    # Comma-separated addresses the frontend is served from. Browsers may call the API from
+    # these only, and Clerk tokens issued to other sites are rejected.
+    frontend_origins: str = "http://localhost:3001"
 
     @field_validator("database_url")
     @classmethod
@@ -28,6 +31,11 @@ class Settings(BaseSettings):
         if not value.startswith("postgresql://"):
             raise ValueError("DATABASE_URL must start with postgresql://")
         return value
+
+    @property
+    def allowed_origins(self) -> frozenset[str]:
+        origins = (origin.strip().rstrip("/") for origin in self.frontend_origins.split(","))
+        return frozenset(origin for origin in origins if origin)
 
 
 def sqlalchemy_url(database_url: str) -> str:
@@ -45,8 +53,6 @@ class ClerkSettings(BaseSettings):
     clerk_secret_key: SecretStr
     # Shared with the Next.js frontend, hence the prefix.
     publishable_key: str = Field(validation_alias="NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY")
-    # Comma-separated origins allowed to send us session tokens.
-    frontend_origins: str = "http://localhost:3001"
 
     @field_validator("clerk_secret_key")
     @classmethod
@@ -65,11 +71,6 @@ class ClerkSettings(BaseSettings):
     def issuer(self) -> str:
         """Clerk's Frontend API URL, which is also the `iss` claim of its tokens."""
         return f"https://{_frontend_api_host(self.publishable_key)}"
-
-    @property
-    def authorized_parties(self) -> frozenset[str]:
-        origins = (origin.strip().rstrip("/") for origin in self.frontend_origins.split(","))
-        return frozenset(origin for origin in origins if origin)
 
 
 class GeminiSettings(BaseSettings):

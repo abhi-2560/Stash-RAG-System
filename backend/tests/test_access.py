@@ -158,7 +158,14 @@ def test_super_admin_manages_tenants_and_members(client, session, world) -> None
     missing_user = f"/admin/tenants/new-co/members/{uuid4()}"
     assert client.put(missing_user, json={"role": "user"}, headers=owner).status_code == 404
     assert [action for action, _ in audit(session)] == ["tenant:create", "member:set", "member:set"]
-    assert len(client.get("/admin/users", headers=owner).json()) == 5
+    users = {u["email"]: u["tenantCount"] for u in client.get("/admin/users", headers=owner).json()}
+    assert users == {
+        "admin_a@example.com": 1,
+        "member_a@example.com": 1,
+        "member_b@example.com": 1,
+        "outsider@example.com": 1,  # added above
+        "owner@example.com": 0,
+    }
     assert len(client.get("/admin/tenants", headers=owner).json()) == 3
 
 

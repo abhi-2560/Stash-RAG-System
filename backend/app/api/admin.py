@@ -36,6 +36,7 @@ class UserOut(ApiModel):
     id: UUID
     email: str
     is_super_admin: bool
+    tenant_count: int
 
 
 class MemberIn(ApiModel):
@@ -61,7 +62,12 @@ TenantFromPath = Annotated[Tenant, Depends(tenant_from_path)]
 @router.get("/users")
 def list_users(session: DbSession) -> list[UserOut]:
     """Everyone who has signed in, including people with no tenant yet."""
-    return [UserOut.model_validate(user) for user in tenants.list_users(session)]
+    return [
+        UserOut(
+            id=user.id, email=user.email, is_super_admin=user.is_super_admin, tenant_count=count
+        )
+        for user, count in tenants.list_users(session)
+    ]
 
 
 @router.get("/tenants")
