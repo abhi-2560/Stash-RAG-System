@@ -1,0 +1,359 @@
+"""Upload, ingest, ask, delete: the whole path, with a fake model."""
+
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+import pytest
+from conftest import FakeLLM, as_user
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from app.db.models import Chunk, Document, IndexVersion, Query
+from app.documents import tasks
+from app.documents.indexes import ensure_active_index
+from app.documents.ingestion import ingest
+from app.documents.parsing import ParsedDocument
+from app.main import app
+from app.providers.llm import LLMError, LLMQuotaExhausted, LLMUnavailable
+from app.providers.storage import LocalStorage, get_storage
+from app.providers.vector_store import PgVectorStore
+from app.rag.prompt import extract_citations
+from app.rag.service import NO_ANSWER
+
+BACKUPS = b"# Backups\n\nBackups run every night at two and are kept for 35 days."
+LUNCH = b"# Lunch\n\nThe cafeteria serves lunch from noon."
+
+
+def upload(client, data=BACKUPS, name="ops.md", tenant="a", user="member_a"):
+    return client.post(
+        f"/tenants/{tenant}/documents", files={"file": (name, data)}, headers=as_user(user)
+    )
+
+
+def jobs(session: Session) -> list[dict]:
+    return list(
+        session.scalars(
+            text("SELECT args FROM procrastinate_jobs WHERE task_name='ingest_document'")
+        )
+    )
+
+
+@pytest.fixture
+def run_job(session: Session, storage: LocalStorage, llm: FakeLLM, monkeypatch):
+    """Run the worker's task for a document, using the test's database and fakes."""
+
+    class SameSession:
+        def __init__(self, _engine) -> None: ...
+
+        def __enter__(self) -> Session:
+            return session
+
+        def __exit__(self, *_) -> None: ...
+
+    monkeypatch.setattr(tasks, "Session", SameSession)
+    monkeypatch.setattr(tasks, "get_storage", lambda: storage)
+    monkeypatch.setattr(tasks, "get_patient_llm", lambda: llm)
+
+    def run(args: dict, attempts: int = 0) -> None:
+        context = SimpleNamespace(job=SimpleNamespace(attempts=attempts))
+        tasks.ingest_document.func(context, **args)
+
+    return run
+
+
+@pytest.fixture
+def add(client, session, run_job):
+    """Upload and process a document, returning its ID."""
+
+    def add(data=BACKUPS, name="ops.md", tenant="a", user="member_a") -> UUID:
+        response = upload(client, data, name, tenant, user)
+        assert response.status_code == 202, response.text
+        run_job(jobs(session)[-1])
+        return UUID(response.json()["id"])
+
+    return add
+
+
+def ask(client, question="When do backups run?", tenant="a", user="member_a"):
+    return client.post(
+        f"/tenants/{tenant}/query", json={"question": question}, headers=as_user(user)
+    )
+
+
+# --- Uploading ---
+
+
+def test_upload_stores_the_file_and_queues_a_job(client, session, storage, world) -> None:
+    response = upload(client, name="../Ops Guide.md")
+    body = response.json()
+    assert response.status_code == 202
+    assert (body["title"], body["docType"], body["status"]) == ("Ops Guide", "md", "pending")
+    document = session.get(Document, UUID(body["id"]))
+    assert document.uploaded_by == world.member_a.id
+    assert document.storage_path.startswith(f"{world.a.id}/docs/")
+    assert storage.read(document.storage_path) == BACKUPS
+    assert jobs(session) == [{"tenant_id": str(world.a.id), "document_id": body["id"]}]
+
+
+def test_bad_upload_stores_nothing(client, session, storage, world) -> None:
+    assert upload(client, b"MZ", "run.exe").status_code == 422
+    assert jobs(session) == []
+    assert not storage._root.exists()
+
+
+def test_failure_to_queue_stores_nothing(client, session, storage, world, monkeypatch) -> None:
+    def fail(*_, **__):
+        raise RuntimeError("queue down")
+
+    monkeypatch.setattr("app.api.documents.enqueue_ingestion", fail)
+    with pytest.raises(RuntimeError):
+        upload(client)
+    session.rollback()
+    assert session.scalar(select(func.count()).select_from(Document)) == 2  # only world's
+    assert not any(storage._root.rglob("*.md"))
+
+
+def test_duplicates(client, session, world, add) -> None:
+    first = add()
+    assert upload(client).status_code == 409
+    assert upload(client, tenant="b", user="member_b").status_code == 202
+
+    # A failed document can be uploaded again, and waiting twice queues one job.
+    session.get(Document, first).status = "failed"
+    session.execute(text("DELETE FROM procrastinate_jobs"))
+    session.commit()
+    for _ in range(2):
+        again = upload(client)
+        assert (again.status_code, again.json()["id"]) == (202, str(first))
+        assert again.json()["status"] == "pending"
+    assert len(jobs(session)) == 1
+
+
+def test_oversized_body_is_rejected_before_sign_in(client) -> None:
+    headers = {"Content-Length": str(10**9)}
+    assert client.post("/tenants/a/documents", headers=headers).status_code == 413
+    chunked = client.post("/tenants/a/documents", content=iter([b"x"]))
+    assert chunked.status_code == 411
+
+
+# --- Ingesting ---
+
+
+def test_ingestion(client, session, storage, llm, world, add) -> None:
+    document = session.get(Document, add())
+    assert (document.status, document.error, document.chunk_count) == ("ready", None, 1)
+    (chunk,) = session.scalars(select(Chunk))
+    parsed = storage.read(document.parsed_path).decode()
+    assert parsed[chunk.char_start : chunk.char_end] == chunk.content == BACKUPS.decode()
+    assert (chunk.tenant_id, chunk.doc_title) == (world.a.id, "ops")
+
+    # Running it again replaces the chunks.
+    ingest(session, storage, llm, tenant_id=world.a.id, document_id=document.id)
+    assert session.scalar(select(func.count()).select_from(Chunk)) == 1
+
+
+def test_pages_are_cited_exactly(client, session, llm, world, add, monkeypatch) -> None:
+    pages = ParsedDocument("About apples.\n\nAbout oranges.\n\n", (0, 15))
+    monkeypatch.setattr("app.documents.ingestion.parse", lambda data, doc_type: pages)
+    add(b"%PDF-", "fruit.pdf")
+    body = ask(client, "What about oranges?").json()
+    assert [(c["page"], c["snippet"]) for c in body["citations"]] == [(2, "About oranges.")]
+
+
+def test_each_tenant_gets_one_index_with_its_own_vector_index(session, world) -> None:
+    first = ensure_active_index(session, world.a.id)
+    assert ensure_active_index(session, world.a.id).id == first.id
+    other = ensure_active_index(session, world.b.id)
+    names = session.scalars(
+        text("SELECT indexname FROM pg_indexes WHERE indexname LIKE 'chunks_hnsw_v%'")
+    )
+    assert set(names) == {f"chunks_hnsw_v{first.id}", f"chunks_hnsw_v{other.id}"}
+
+
+def test_unreadable_file_fails_with_a_reason(client, session, world, add) -> None:
+    document = session.get(Document, add(b"  \n  "))
+    assert document.status == "failed"
+    assert "No text found" in document.error
+
+
+def test_temporary_failure_is_retried_then_reported(session, client, llm, world, run_job) -> None:
+    document = session.get(Document, UUID(upload(client).json()["id"]))
+    llm.error = LLMUnavailable("busy")
+    with pytest.raises(LLMUnavailable):
+        run_job(jobs(session)[0], attempts=0)
+    assert document.status == "processing"
+    with pytest.raises(LLMUnavailable):
+        run_job(jobs(session)[0], attempts=tasks.RETRIES)
+    assert document.status == "failed" and "unavailable" in document.error
+
+    llm.error = None
+    run_job(jobs(session)[0])
+    assert (document.status, document.error) == ("ready", None)
+
+
+def test_other_failures_are_reported(session, client, llm, world, run_job) -> None:
+    document = session.get(Document, UUID(upload(client).json()["id"]))
+    llm.error = LLMQuotaExhausted("day")
+    run_job(jobs(session)[0])  # not raised: retrying within minutes is pointless
+    assert document.status == "failed" and "daily limit" in document.error
+
+    llm.error = LLMError("secret internal detail")
+    with pytest.raises(LLMError):
+        run_job(jobs(session)[0])
+    assert document.status == "failed" and "secret" not in document.error
+
+
+def test_file_that_keeps_killing_the_worker_is_given_up(session, client, world, run_job) -> None:
+    document = session.get(Document, UUID(upload(client).json()["id"]))
+    run_job(jobs(session)[0], attempts=tasks.RETRIES + 1)
+    assert document.status == "failed"
+
+
+def test_document_deleted_during_processing(session, client, storage, llm, world, run_job) -> None:
+    document_id = upload(client).json()["id"]
+    embed = llm.embed_documents
+
+    def delete_meanwhile(*args, **kwargs):
+        url = f"/tenants/a/documents/{document_id}"
+        assert client.delete(url, headers=as_user("member_a")).status_code == 204
+        return embed(*args, **kwargs)
+
+    llm.embed_documents = delete_meanwhile
+    run_job(jobs(session)[0])
+    assert session.scalar(select(func.count()).select_from(Chunk)) == 0
+    assert not any(storage._root.rglob("*.md"))
+    run_job(jobs(session)[0])  # a late job for a deleted document does nothing
+
+
+def test_delete(session, client, storage, world, add) -> None:
+    document_id = add()
+    url = f"/tenants/a/documents/{document_id}"
+    foreign = f"/tenants/b/documents/{document_id}"
+    assert client.delete(foreign, headers=as_user("member_b")).status_code == 404
+    assert session.scalar(select(func.count()).select_from(Chunk)) == 1
+
+    assert client.delete(url, headers=as_user("member_a")).status_code == 204
+    assert session.scalar(select(func.count()).select_from(Chunk)) == 0
+    assert not any(storage._root.rglob("*.md"))
+    assert client.delete(url, headers=as_user("member_a")).status_code == 404
+
+
+# --- Asking ---
+
+
+def test_answer_with_citations(client, session, llm, world, add) -> None:
+    add(LUNCH, "lunch.md")
+    backups = add()
+    llm.reply = {"answerable": True, "answer": "Every night at two [S1]."}
+    body = ask(client, "When do backups run every night?").json()
+    assert (body["answer"], body["answered"]) == ("Every night at two [S1].", True)
+    (citation,) = body["citations"]
+    assert (citation["marker"], citation["docTitle"], citation["page"]) == ("S1", "ops", None)
+    assert citation["documentId"] == str(backups)  # the closer document ranked first
+    assert "kept for 35 days" in citation["snippet"]
+    assert "cafeteria" in llm.prompts[0]  # both were offered to the model
+
+    saved = session.get(Query, UUID(body["id"]))
+    assert (saved.tenant_id, saved.user_id) == (world.a.id, world.member_a.id)
+    assert (saved.model, saved.tokens_in, saved.tokens_out) == ("fake-model", 100, 10)
+    assert saved.citations[0]["document_id"] == str(backups)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"answerable": False, "answer": ""},
+        {"answerable": False, "answer": "Maybe at noon [S1]"},
+        {"answerable": True, "answer": "Trust me, no source"},
+        {"answerable": True, "answer": "From a source that isn't there [S9]"},
+        {},
+    ],
+)
+def test_unsupported_answers_are_refused(client, llm, world, add, reply) -> None:
+    add()
+    llm.reply = reply
+    body = ask(client).json()
+    assert (body["answer"], body["answered"], body["citations"]) == (NO_ANSWER, False, [])
+
+
+def test_no_documents_means_no_model_call(client, llm, world) -> None:
+    assert ask(client).json()["answered"] is False
+    assert llm.prompts == []
+
+
+def test_one_tenants_documents_never_reach_another(client, session, llm, world, add) -> None:
+    add(b"The secret launch code is 4711.", "secret.md", tenant="b", user="member_b")
+    body = ask(client, "What is the secret launch code?").json()
+    assert body["answered"] is False
+    assert llm.prompts == []  # a has no chunks at all
+
+    add(LUNCH, "lunch.md")
+    ask(client, "What is the secret launch code?")
+    assert "4711" not in llm.prompts[-1]
+    assert ask(client, tenant="b").status_code == 403
+
+
+def test_search_requires_matching_tenant_and_version(session, llm, world, add) -> None:
+    add()
+    index = session.scalars(select(IndexVersion)).one()
+    vector = llm.embed_query("m", "backups")
+    store = PgVectorStore(session)
+
+    def count(tenant_id, version) -> int:
+        hits = store.search(
+            tenant_id=tenant_id, index_version_id=version, embedding=vector, limit=5
+        )
+        return len(hits)
+
+    assert count(world.a.id, index.id) == 1
+    assert count(world.b.id, index.id) == 0
+    assert count(world.a.id, index.id + 1) == 0
+
+
+def test_version_is_a_literal_so_the_vector_index_is_usable(session, llm, world, add) -> None:
+    """With a bound parameter, Postgres can't use the partial index in a generic plan."""
+    add()
+    statements = []
+    execute = session.execute
+    session.execute = lambda statement, *a, **k: (
+        statements.append(statement) or execute(statement, *a, **k)
+    )
+    PgVectorStore(session).search(
+        tenant_id=world.a.id, index_version_id=7, embedding=[0.1] * 1024, limit=5
+    )
+    del session.execute
+    assert "index_version_id = 7" in str(statements[-1].compile(session.connection()))
+
+
+@pytest.mark.parametrize(("error", "status"), [(LLMUnavailable, 503), (LLMError, 502)])
+def test_model_failure(client, session, llm, world, add, error, status) -> None:
+    add()
+    llm.error = error("internal detail")
+    response = ask(client)
+    assert response.status_code == status
+    assert "internal detail" not in response.text
+    assert session.scalar(select(func.count()).select_from(Query)) == 0
+
+
+@pytest.mark.parametrize("question", ["", "   ", "x" * 2001])
+def test_bad_questions(client, world, question) -> None:
+    assert ask(client, question).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ("A [S2], b [S1][S2].", ("A [S2], b [S1][S2].", [2, 1])),
+        ("A [S1, S3; S9].", ("A [S1][S3].", [1, 3])),
+        ("Use items[1] and [2] [S1]", ("Use items[1] and [2] [S1]", [1])),
+        ("None [S0] [S4]", ("None", [])),
+    ],
+)
+def test_extract_citations(answer, expected) -> None:
+    assert extract_citations(answer, 3) == expected
+
+
+def test_upload_for_unknown_document_id_is_404(client, world) -> None:
+    url = f"/tenants/a/documents/{uuid4()}"
+    assert client.get(url, headers=as_user("member_a")).status_code == 404
+    assert get_storage in app.dependency_overrides  # tests never touch the real data folder

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Eval harness. Try: ./rag-eval --help
+root=$(cd "$(dirname "$0")" && pwd)
+PYTHONPATH="$root/backend" exec uv run --quiet --project "$root/backend" python -m app.evals "$@"

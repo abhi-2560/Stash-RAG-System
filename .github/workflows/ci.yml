@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # "Run workflow" in the Actions tab also runs the full eval, with answers and grading.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DATABASE_URL: postgresql://raglab:raglab@localhost:5432/raglab
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services: &services
+      postgres:
+        image: pgvector/pgvector:1.0.0-pg18
+        env:
+          POSTGRES_USER: raglab
+          POSTGRES_PASSWORD: raglab
+          POSTGRES_DB: raglab
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h REDACT_IP_ADDRESS -U raglab" --health-interval 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen
+        working-directory: backend
+      - run: uv run ruff format --check . && uv run ruff check .
+        working-directory: backend
+      - run: uv run pytest
+        working-directory: backend
+
+      # Search quality. Uses the committed embeddings, so it needs no API key and is free.
+      - run: uv run alembic upgrade head
+        working-directory: backend
+      - run: ./rag-eval cache-import
+      - run: ./rag-eval run evals/configs/baseline.yaml --retrieval-only
+      - run: ./rag-eval gate baseline
+
+  full-eval:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services: *services
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen --no-dev
+        working-directory: backend
+      - run: uv run --no-dev alembic upgrade head
+        working-directory: backend
+      - run: ./rag-eval cache-import
+      - run: ./rag-eval run evals/configs/baseline.yaml
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      - run: ./rag-eval gate baseline

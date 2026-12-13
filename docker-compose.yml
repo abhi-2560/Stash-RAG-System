@@ -4,8 +4,10 @@ name: rag-lab
 x-backend: &backend
   image: rag-lab-backend
   build: ./backend
-  environment:
+  environment: &backend-env
     DATABASE_URL: postgresql://raglab:${POSTGRES_PASSWORD:?copy .env.example to .env}@db:5432/raglab
+    DATA_DIR: /data
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
 
 services:
   db:
@@ -36,6 +38,14 @@ services:
 
   api:
     <<: *backend
+    environment:
+      <<: *backend-env
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:-}
+      FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-http://localhost:3001}
+      ANSWER_MODEL: ${ANSWER_MODEL:-gemini-3.5-flash-lite}
+    volumes:
+      - doc-data:/data
     ports:
       - "127.0.0.1:8000:8000"
     depends_on: &after-migrate
@@ -52,8 +62,12 @@ services:
   worker:
     <<: *backend
     command: procrastinate --app=app.worker.app worker
+    volumes:
+      - doc-data:/data
     depends_on: *after-migrate
     restart: unless-stopped
 
 volumes:
   db-data:
+  # Uploaded files and their extracted text
+  doc-data:

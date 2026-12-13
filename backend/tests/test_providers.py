@@ -1,0 +1,139 @@
+import json
+
+import httpx2
+import pytest
+
+from app.db.models import EMBEDDING_DIMENSIONS
+from app.providers.llm import GeminiClient, LLMError, LLMQuotaExhausted, LLMUnavailable
+from app.providers.storage import LocalStorage
+
+
+class Gemini:
+    """Plays back responses and records requests and waits."""
+
+    def __init__(self, *responses, retries: int = 2, max_wait: float = 60) -> None:
+        self.responses = list(responses)
+        self.requests: list[dict] = []
+        self.waits: list[float] = []
+        self.client = GeminiClient(
+            "key",
+            retries=retries,
+            max_wait=max_wait,
+            transport=httpx2.MockTransport(self.handle),
+            sleep=self.waits.append,
+        )
+
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
+        assert request.headers["x-goog-api-key"] == "key" and "key=" not in str(request.url)
+        base, _, method = str(request.url).rpartition(":")
+        assert base == "https://generativelanguage.googleapis.com/v1beta/models/m"
+        assert method in ("batchEmbedContents", "generateContent")
+        body = json.loads(request.content)
+        self.requests.append(body)
+        response = self.responses.pop(0) if self.responses else None
+        if isinstance(response, Exception):
+            raise response
+        if response is None:  # embeddings for whatever was asked
+            items = [{"values": [1.0] * EMBEDDING_DIMENSIONS} for _ in body["requests"]]
+            return httpx2.Response(200, json={"embeddings": items})
+        return httpx2.Response(response[0], json=response[1])
+
+    def generate(self):
+        return self.client.generate_json("m", system="s", prompt="p", schema={})
+
+
+def answer(text: str, reason: str = "STOP") -> tuple[int, dict]:
+    parts = [{"text": "thinking", "thought": True}, {"text": text}]
+    usage = {"promptTokenCount": 7, "candidatesTokenCount": 2, "thoughtsTokenCount": 3}
+    candidate = {"content": {"parts": parts}, "finishReason": reason}
+    return 200, {"candidates": [candidate], "usageMetadata": usage}
+
+
+def rate_limit(quota: str, delay: str = "7s") -> tuple[int, dict]:
+    details = [{"violations": [{"quotaId": quota}]}, {"retryDelay": delay}]
+    return 429, {"error": {"message": "slow down", "details": details}}
+
+
+def test_generate_json() -> None:
+    result = Gemini(answer('{"a": 1}')).generate()
+    assert (result.data, result.tokens_in, result.tokens_out) == ({"a": 1}, 7, 5)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        answer("not json"),
+        answer("[1]"),
+        answer('{"a": 1}', reason="MAX_TOKENS"),
+        answer("", reason="SAFETY"),
+        (200, {"promptFeedback": {"blockReason": "SAFETY"}}),
+        (400, {"error": {"message": "bad request"}}),
+    ],
+)
+def test_useless_responses_fail_without_retrying(response) -> None:
+    gemini = Gemini(response)
+    with pytest.raises(LLMError) as error:
+        gemini.generate()
+    assert not isinstance(error.value, LLMUnavailable)
+    assert gemini.waits == []
+
+
+def test_waits_as_long_as_google_asks() -> None:
+    gemini = Gemini(rate_limit("PerMinute"), (503, {}), httpx2.ConnectError("x"), answer("{}"))
+    gemini.client._retries = 3
+    assert gemini.generate().data == {}
+    assert gemini.waits == [7, 2, 4]
+
+
+def test_gives_up_after_retries_or_when_the_wait_is_too_long() -> None:
+    gemini = Gemini(*[(503, {})] * 3)
+    with pytest.raises(LLMUnavailable):
+        gemini.generate()
+    assert len(gemini.requests) == 3
+
+    impatient = Gemini(rate_limit("PerMinute", "30s"), max_wait=3)
+    with pytest.raises(LLMUnavailable):
+        impatient.generate()
+    assert impatient.waits == []
+
+
+def test_daily_quota_is_not_retried() -> None:
+    gemini = Gemini(rate_limit("EmbedRequestsPerDayPerProject-FreeTier"))
+    with pytest.raises(LLMQuotaExhausted):
+        gemini.generate()
+    assert gemini.waits == []
+
+
+def test_embeddings_are_sent_in_batches() -> None:
+    gemini = Gemini()
+    assert len(gemini.client.embed_documents("m", ["x"] * 230, title="T")) == 230
+    assert [len(r["requests"]) for r in gemini.requests] == [100, 100, 30]
+    first = gemini.requests[0]["requests"][0]
+    assert (first["taskType"], first["title"]) == ("RETRIEVAL_DOCUMENT", "T")
+    assert first["outputDimensionality"] == EMBEDDING_DIMENSIONS
+
+    gemini.client.embed_query("m", "q")
+    assert gemini.requests[-1]["requests"][0]["taskType"] == "RETRIEVAL_QUERY"
+
+
+@pytest.mark.parametrize("items", [[], [{"values": [1.0] * 3}]])
+def test_unexpected_embeddings_are_rejected(items) -> None:
+    with pytest.raises(LLMError):
+        Gemini((200, {"embeddings": items})).client.embed_query("m", "q")
+
+
+def test_storage(storage: LocalStorage) -> None:
+    storage.write("t/docs/1/a.md", b"one")
+    storage.write("t/docs/1/a.md", b"two")
+    assert storage.read("t/docs/1/a.md") == b"two"
+    storage.delete_dir("t/docs/1")
+    storage.delete_dir("t/docs/1")
+    with pytest.raises(FileNotFoundError):
+        storage.read("t/docs/1/a.md")
+
+
+@pytest.mark.parametrize("path", ["../x", "/etc/passwd", "t/../../x", "", "."])
+def test_storage_stays_in_its_folder(storage: LocalStorage, path: str) -> None:
+    for action in (storage.read, storage.delete_dir, lambda p: storage.write(p, b"")):
+        with pytest.raises(ValueError):
+            action(path)

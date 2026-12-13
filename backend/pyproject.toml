@@ -4,29 +4,51 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
+    "docling-slim[convert-core,format-docx,format-html,format-pdf,models-local]>=2.158.0",
     "fastapi>=0.168.0",
+    "httpx2>=2.18.1",
+    "opencv-python-headless>=5.1.0.95",
     "pgvector>=0.5.1",
     # Pinned: its SQL schema is copied into migrations/sql. Upgrading needs a migration.
     "procrastinate==3.12.*",
     "psycopg[binary,pool]>=3.3.10",
     "pydantic-settings>=2.16.4",
+    "pyjwt[crypto]>=2.15.1",
+    "python-multipart>=0.0.34",
+    "pyyaml>=6.0.4",
     "sqlalchemy>=2.1",
+    "torch>=2.15.0",
+    "torchvision>=0.29.2",
+    "typer>=0.27.3",
     "uvicorn[standard]>=0.56.0",
 ]
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.18.1",
     "pytest>=9.2.0",
+    "reportlab>=5.1.3",
     "ruff>=0.17.7",
 ]
 
 [tool.uv]
 package = false
 
+# CPU-only torch on Linux. PyPI's x86 build bundles several GB of CUDA libraries.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
+torchvision = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+# PDF tests need Docling's models (about 500 MB, downloaded on first use): pytest -m pdf
+markers = ["pdf: converts real PDF files with Docling's models"]
+addopts = "-m 'not pdf'"
 
 [tool.ruff]
 line-length = 100

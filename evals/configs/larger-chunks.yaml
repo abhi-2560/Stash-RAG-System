@@ -1,0 +1,4 @@
+# Does half as much text again per chunk keep related facts together?
+name: larger-chunks
+chunk_size: 2400
+overlap: 300

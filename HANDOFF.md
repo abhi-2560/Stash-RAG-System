@@ -1,8 +1,12 @@
 # HANDOFF: rag-lab (RAG system with evals and harness)
 
-Last updated: 2026-12-13
+Last updated: 2026-12-14
 
-**Status: step 1 (foundation) is built and tested. Step 2 (auth and tenancy) is next.** The user approved step 1 only; nothing has been committed to git yet. Commands are in `README.md`.
+**Status: steps 1 (foundation), 2 (auth and tenancy), 3 (ingestion and `/query`), and 4 (evals) are done. Step 5 (frontend) is next and has not been started.** One part of step 4 needs the user: grading a sheet of answers by hand (section 5). Commands are in `README.md`.
+
+**Standing rules from the user:**
+- **Never commit or push, and don't offer to.** The user makes all commits.
+- **Never touch another application's Docker containers or volumes (strict).** Only use `docker compose` from this folder. No `prune`, and no restarting Docker Desktop. If a port is taken, change ours.
 
 Decisions are tagged by where they came from:
 - **[User]**: the user stated it. Do not change it without asking.
@@ -46,7 +50,7 @@ Build a personal project with three parts:
 ### Architecture [Proposed]
 - **Modular monolith in a monorepo.** The API and worker share one codebase and one Docker image, started with different commands.
 - Modules call each other's service functions, never each other's tables.
-- Only `providers/` talks to Gemini, pgvector, or the disk, through `LLMClient`, `VectorStore` (`upsert`, `search`, `delete`), and `Storage` interfaces.
+- Only `providers/` talks to Gemini, pgvector, or the disk, through `LLMClient`, `VectorStore` (`create_index`, `replace_document`, `search`), and `Storage` interfaces.
 
 ```
 Browser --> Next.js --> FastAPI ---> Postgres + pgvector
@@ -64,7 +68,7 @@ Browser --> Next.js --> FastAPI ---> Postgres + pgvector
 | Backend | Python 3.12+, FastAPI, Pydantic, SQLAlchemy 2, Alembic, psycopg 3 |
 | Jobs | Procrastinate (Postgres-backed), pinned to 3.12.x |
 | RAG pipeline | Plain Python, no LangChain/LlamaIndex |
-| Parsing | Docling |
+| Parsing | Docling (slim build, no OCR); Markdown is stored as is |
 | Database | Postgres 18 + pgvector 1.0.0 + Postgres full-text search |
 | Files | Local disk behind the `Storage` interface |
 | Harness | Typer CLI + YAML configs |
@@ -79,7 +83,7 @@ Considered and dropped for v1: Redis/Celery, Langfuse, Streamlit (Clerk's prebui
 
 | API | Used for | Env vars |
 |---|---|---|
-| Gemini **[Proposed]** | Answers `gemini-3.8-flash`, judge `gemini-3.6-flash`, embeddings `gemini-embedding-001` at 1024 dimensions | `GEMINI_API_KEY` |
+| Gemini **[Proposed]** | Answers `gemini-3.5-flash-lite` (setting `ANSWER_MODEL`), embeddings `gemini-embedding-001` at 1024 dimensions. Eval judge `gemini-3.1-flash-lite` | `GEMINI_API_KEY` |
 | Clerk **[User]** | Login, sessions, JWTs | `CLERK_SECRET_KEY`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` |
 
 Also needed: `DATABASE_URL`. Keys stay on the backend (except the Clerk publishable key) and out of git.
@@ -126,16 +130,16 @@ Keeping tenant and member management and evals for `super_admin` was the previou
 
 ### Eval and harness rules [Proposed]
 - **Golden evidence is stored as document + character range, not chunk IDs**, because chunk IDs change whenever chunking changes. A retrieved chunk is a hit if it overlaps the range. Offsets refer to the stored parsed text (`documents.parsed_path`), so changing the parser invalidates them.
-- Start with 50 golden questions (LLM-generated, every one checked by hand) and grow toward 200. Approximate mix: 50% factual, 20% multi-hop, 15% unanswerable, 10% ambiguous, 5% prompt injection inside documents.
+- 50 golden questions now, growing toward 200: 25 factual, 10 multi-hop, 8 unanswerable, 5 ambiguous, 2 prompt injection. An AI agent wrote them from the corpus and checked every quote by script; **no person has reviewed them yet**.
 - Retrieval metrics: Recall@k, hit rate, MRR, nDCG.
 - Generation metrics: faithfulness, correctness, relevance, citation accuracy, correct refusal.
 - System metrics: p50/p95 latency, tokens, cost, error rate.
 - Compare the judge with about 50 human-labelled answers before trusting it (target: at least 85% agreement).
 - Never compare scores produced by different judge models.
 - The harness needs throttling, resumable runs, and cached responses. A 200-question run is about 800 LLM calls (200 answers + 600 judge calls).
-- CI: retrieval metrics on every PR; the judged suite nightly or on demand; fail when a key metric drops past a threshold against the baseline.
+- CI: retrieval metrics on every PR; the full judged run on demand; fail when a key metric drops past a threshold against the baseline.
 - Hybrid search and the `bge-reranker` reranker are experiments. Keep them only if the evals show a gain.
-- CLI shape: `rag-eval run --config <yaml>` and `rag-eval compare <run_a> <run_b>`.
+- The corpus is 37 pages of the public Kubernetes docs **[User]**, plus two fictional documents that contain prompt injections.
 
 ### Planned repo layout [Proposed]
 
@@ -177,12 +181,32 @@ rag-lab/                 # contents go in this root directory
 | `backend/migrations/versions/0001_initial_schema.py` | All 13 app tables |
 | `backend/migrations/versions/0002_procrastinate.py` | Job queue schema, from the SQL copy below |
 | `backend/migrations/sql/procrastinate_3.12.0.sql` | Unmodified copy from the Procrastinate package |
-| `backend/app/config.py` | Settings from the environment or the root `.env` |
+| `backend/app/config.py` | `Settings` (all processes), `ClerkSettings` (API), `GeminiSettings` (API and worker) |
 | `backend/app/db/models.py`, `session.py` | SQLAlchemy models, engine, `get_session` dependency |
-| `backend/app/main.py`, `api/health.py` | FastAPI app, `GET /health` |
-| `backend/app/worker.py` | Procrastinate app, no tasks yet |
+| `backend/app/main.py`, `api/` | FastAPI app and routes: `health`, `me`, `documents`, `query`, `admin`; `limits.py` caps request size |
+| `backend/app/auth/clerk.py` | Session token checks and the Clerk user lookup |
+| `backend/app/auth/permissions.py` | Role-to-permission map |
+| `backend/app/auth/dependencies.py` | `CurrentUser`, `SuperAdmin`, `require_tenant(permission)` |
+| `backend/app/tenants/service.py` | Tenants, users, memberships, audit log |
+| `backend/app/documents/service.py`, `uploads.py` | Add, list, and delete documents; upload checks |
+| `backend/app/documents/parsing.py`, `chunking.py` | File to Markdown with page offsets; text to chunks |
+| `backend/app/documents/ingestion.py`, `tasks.py` | The ingestion steps and the background job around them |
+| `backend/app/documents/indexes.py` | Creates each tenant's default index version |
+| `backend/app/providers/` | `llm.py` (Gemini), `vector_store.py` (pgvector), `storage.py` (disk) |
+| `backend/app/rag/prompt.py`, `service.py` | Prompt, citation parsing, `retrieve()`, `generate_answer()`, `ask()` |
+| `backend/app/evals/` | The harness: `config`, `dataset`, `metrics`, `judge`, `cache`, `runner`, `report`, `labels`, and the command line in `__main__.py` |
+| `rag-eval` | Runs the harness from the repo root |
+| `evals/datasets/kubernetes-v1.jsonl` | Golden questions, with evidence as exact quotes |
+| `evals/corpus/` | The documents, and the script that fetched them (CC BY 4.0, see its README) |
+| `evals/configs/` | Experiments. `baseline.yaml` always means the app's own defaults |
+| `evals/baselines/kubernetes-v1.json` | Scores the CI gate compares against |
+| `evals/cache/kubernetes-v1.jsonl.gz` | Embeddings, so CI needs no API key |
+| `evals/judge/constructed-v1.jsonl` | 20 answers with known grades, for checking the judge |
+| `evals/labels/baseline-74edac40.csv` | 42 answers for the user to grade |
+| `.github/workflows/ci.yml` | Tests and the retrieval gate on every PR; full eval on demand |
+| `backend/app/worker.py` | Procrastinate app; restarts jobs of dead workers, removes old jobs |
 | `backend/app/seed.py` | Default tenant and super admin |
-| `backend/tests/` | 16 tests: migrations, database rules, seed, health |
+| `backend/tests/` | 184 tests. Four convert real PDFs and run only with `pytest -m pdf` |
 
 The other modules in the planned layout don't exist yet. Create each one when its step needs it.
 
@@ -195,23 +219,64 @@ The other modules in the planned layout don't exist yet. Create each one when it
 - `GET /health` returns 200, and 503 while the database is down.
 - The worker ran a real job. After a database outage it exits, Docker restarts it, and jobs run again.
 - Data survives recreating the database container.
-- The seed script creates the default tenant and can be repeated. The default tenant exists in the local database.
-- All 16 tests pass, including upgrade, full downgrade, and a check that fails if models and migrations drift apart.
+- The seed script creates the default tenant and super admin and can be repeated. Both exist in the local database (super admin: `user_3NPxzZOr7AbXfwGt0NrD6hpsRJV`).
+- All 184 tests pass, including upgrade, full downgrade, and a check that fails if models and migrations drift apart.
+
+- With a real Clerk session: the first sign-in creates an ordinary user with no access, the seed script promotes them, and the super admin can then list tenants and open one (with an audit entry). Missing, tampered, and expired tokens get a 401.
+- With real Gemini: PDF, DOCX, HTML, and Markdown files were uploaded, processed, and questioned. Answers cite the right document and page, took 1.1 to 1.8 seconds (12 questions), and were refused when the documents had no answer. A prompt injection inside a document was ignored.
+- A 15-page PDF takes about 25 seconds to process. A job whose worker was killed partway restarted by itself and finished in under 90 seconds.
+
+- **Eval baseline** (run `74edac40`, prompt v2, 50 questions): recall@5 0.96, MRR 0.85, faithfulness 1.00, correctness 0.98, citation accuracy 1.00, correct refusal 1.00, wrong refusal 0. Median answer time 1.3 s, p95 8.6 s (target: 5 s).
+- The CI steps were simulated on a clean copy with no `.env`, no API key, and an empty database. The gate passed, then failed when search was broken on purpose.
 
 **Not done or not tested:**
-- **No super admin exists yet.** The seed logic for it is tested, but it needs the user's Clerk user ID.
-- There is no auth. `/health` is the only endpoint.
-- No CI, and nothing has been deployed. Images were built only on Apple silicon.
-- It is unknown whether the user has Clerk and Gemini keys.
-- Free-tier availability of `gemini-embedding-001`, and its support for 1024-dimension output, are still unconfirmed.
-- Clerk's default session token may not include the user's email, which `users.email` requires. Check this, then add a custom claim or fetch the user from Clerk's API.
+- **The judge has not been compared with a person.** On 20 constructed answers with known grades it agreed on 100% for faithfulness and 85% for correctness. Its correctness mistakes were all one step too lenient or too strict, around "partial".
+- **The GitHub workflow has never run on GitHub**, only its steps locally. The full eval job needs a `GEMINI_API_KEY` repository secret.
+- **A token from a real browser.** The live check used tokens from Clerk's Backend API, which carry no `azp` (origin) claim. The origin check is covered by tests only; confirm it when the frontend exists (step 5).
+- **Some Gemini quotas are still unknown.** Seen so far on the free tier: `gemini-3.6-flash` 20 requests a day; `gemini-3.1-flash-lite` 15 requests a minute; `gemini-embedding-001` 30,000 tokens a minute. Daily limits for the models in use were not reached. A full eval makes up to 50 answer and 42 judge calls.
+- Very large documents, many documents at once, and search quality on a real corpus.
+- The image has only been built and run on Apple silicon. The lock file selects CPU-only PyTorch for x86 Linux, but that is untested.
 
 **Decisions made while building:**
 - **Database code is synchronous** (SQLAlchemy sessions in plain `def` routes), which keeps the harness and CLI simple.
 - **Three references gained tenant-safe foreign keys** that the original schema lacked: `queries` to `index_versions`, and `eval_runs` to `eval_datasets` and `index_versions`. The database now rejects cross-tenant links there.
 - **The database is on host port 5433**, because something on the user's machine already uses 5432. Another project's container uses port 3000, which Next.js also defaults to (step 5).
 
+- **Auth (step 2):**
+  - Tenant routes are `/tenants/{tenant_slug}/...`. `require_tenant("<permission>")` is the only way for a route to get a tenant ID.
+  - Clerk tokens carry no email, so it is read from Clerk's API at first sign-in. Later email changes in Clerk are not picked up.
+  - People without access get the same 403 whether or not the tenant exists.
+  - A super admin is audited whenever they enter a tenant through super admin power. In a tenant where they are an ordinary member, they act as a member and are not logged.
+  - `/me` returns 200 with no memberships for someone without access; the frontend shows "no access yet" from that.
+  - `/admin` endpoints to create tenants and manage members were added now, because otherwise nobody could be given access.
+  - JSON is camelCase. Request bodies reject unknown fields.
+  - The frontend will use port 3001 (`FRONTEND_ORIGINS`), since the user's other project uses 3000. CORS is not set up yet (step 5).
+
+- **Clerk Organizations must stay off.** With them on, Clerk kept every session `pending` until the user picked an organization, and our API rejects pending sign-ins. They were turned off on 2026-12-13 with the user's approval. Don't accept `pending` tokens instead: that status also covers other unfinished sign-in steps.
+
+- **Ingestion and questions (step 3):**
+  - **`gemini-3.8-flash` was too slow to use.** On 2026-12-13 and 14 it took 17 to 43 seconds per answer, timed out once at 60, and once returned "high demand". `gemini-3.6-flash` was also slow. `gemini-3.5-flash-lite` took about 1 second.
+  - The upload and its job are committed in one transaction. Uploading a failed or waiting file again requeues it; any other duplicate gets a 409.
+  - Chunks are up to 1,600 characters with up to 200 of overlap, and never cross a PDF page, so page citations are exact.
+  - The model cites sources as `[S1]`. An answer with no valid citation is turned into a refusal. A row in `queries` with no citations means "not answered".
+  - `retrieve()` and `generate_answer()` store nothing, and the app and the harness both use them, so evals measure the real code.
+  - `queries.cost_usd` is left empty. Tokens are stored, so cost can be worked out later.
+  - Scanned PDFs fail with a clear message, since OCR is not in v1. Uploads are limited to 25 MB.
+
+- **Evals (step 4):**
+  - Each dataset gets its own tenant (`eval-kubernetes-v1`) with a fixed ID. It appears in the admin tenant list.
+  - Model responses are cached in `llm_cache`, so repeating a run is free and a paused run resumes. Run IDs live in the local database only.
+  - The first full run (prompt v1) scored 0.88 for correctness. It found a prompt injection that worked and correct answers thrown away for lacking a citation marker. Prompt v2 fixed both, and held against 5 injections outside the dataset.
+  - `larger-chunks.yaml` (2,400 characters) scored recall@5 0.99 against 0.96. That is two questions, so the default was not changed. Hybrid search and the reranker have not been tried.
+  - Recall counts only labelled passages. When a miss turns out to be an unlabelled passage stating the same fact, add it under `also` in the dataset.
+
 **Watch out for:**
+- **Changing search settings, the corpus, or the questions needs three committed files to stay in step**: run the baseline, then `./rag-eval set-baseline` and `./rag-eval cache-export`. CI fails with an explanation otherwise.
+- **Raise `PROMPT_VERSION`, `JUDGE_VERSION`, or `CHUNKER` when editing what they describe.** Runs and indexes are matched by these names. The harness can't notice a forgotten one.
+- **Docling has two silent failures**, both handled in `parsing.py` and tested: it drops the text of tables it takes for pictures (needs `traverse_pictures=True`), and its page breaks skip blank pages, which shifts later page numbers (so pages are exported one at a time). Run `pytest -m pdf` after upgrading it.
+- The super admin gets an audit entry for every request in a tenant they don't belong to. A page that polls document status will fill the log, so consider making the owner a member of their own tenant (step 5).
+- `gemini-embedding-001` cuts off text beyond 2,048 tokens. Keep that in mind before raising the chunk size.
+- A change to chunking or the embedding model needs a new index version and re-ingestion. The harness does this for its own corpus, but **there is no command to re-index a real tenant's documents**. Build one before changing the app's defaults.
 - **HNSW indexes:** code must create one partial index per index version, named `chunks_hnsw_v<id>`. The drift check ignores that prefix.
 - **Put `index_version_id` in vector search SQL as a literal integer, not a bound parameter.** Tested on 4,000 rows: with a bound parameter and a generic query plan, Postgres skipped the index and scanned the table. psycopg prepares repeated queries automatically, so this could appear only after several searches.
 - pgvector 1.0.0 has iterative index scans on by default (`strict_order`).
@@ -223,20 +288,19 @@ The other modules in the planned layout don't exist yet. Create each one when it
 
 ## 5. Immediate next steps
 
-1. **Foundation: done.** Offer the user a first commit if they haven't made one.
+1. **Foundation: done.**
 
-2. **Auth and tenancy**
-   - Ask the user for Clerk keys and their Clerk user ID. Have them put keys in `.env`, not in chat.
-   - Build JWT verification, first-login user creation, tenant resolution, and permission checks.
-   - *Done when* tests show that one tenant cannot read another's data, a user with no membership gets a 403, `super_admin` must name a tenant, and no endpoint can grant `super_admin`.
+2. **Auth and tenancy: done.**
 
-3. **Ingestion and `/query`:** upload, parse, chunk, embed, retrieve, and answer with citations and refusal. Needs `GEMINI_API_KEY`; check the quotas in AI Studio first.
+3. **Ingestion and `/query`: done.**
 
-4. **Evals:** golden dataset, metrics, judge check, harness CLI, recorded baseline, CI gate.
+4. **Evals: done, except the human check.** The user should:
+   - Grade `evals/labels/baseline-74edac40.csv` (last two columns; about an hour). Then run `./rag-eval labels-score 74edac40 evals/labels/baseline-74edac40.csv`. Aim for at least 85% agreement.
+   - Skim the questions in `evals/datasets/kubernetes-v1.jsonl`.
 
 5. **Frontend:** Next.js with Clerk, chat page, documents page, basic `/admin` page.
 
-Step 2 doesn't need a Gemini key. Step 4 needs a corpus, which the user has not chosen; public docs such as Kubernetes or Python were suggested.
+For step 5: CORS is not set up, the planned frontend port is 3001, and the origin check on Clerk tokens still needs a test from a real browser.
 
 ---
 
