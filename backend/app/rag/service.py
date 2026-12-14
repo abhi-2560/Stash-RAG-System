@@ -10,7 +10,13 @@ from app.db.models import Query
 from app.documents.indexes import get_active_index
 from app.providers.llm import LLMClient
 from app.providers.vector_store import Hit, PgVectorStore
-from app.rag.prompt import SCHEMA, SYSTEM, build_prompt, extract_citations
+from app.rag.prompt import (
+    CITE_REMINDER,
+    SCHEMA,
+    SYSTEM,
+    build_prompt,
+    extract_citations,
+)
 
 TOP_K = 8
 NO_ANSWER = "I couldn't find an answer to that in your documents."
@@ -75,19 +81,28 @@ def retrieve(
 def generate_answer(llm: LLMClient, *, question: str, hits: list[Hit], model: str) -> Answer:
     if not hits:
         return Answer(NO_ANSWER, False, [])
-    generation = llm.generate_json(
-        model, system=SYSTEM, prompt=build_prompt(question, hits), schema=SCHEMA
-    )
-    text, cited = extract_citations(str(generation.data.get("answer", "")), len(hits))
-    # An answer that cites nothing can't be checked, so it counts as no answer.
-    answered = generation.data.get("answerable") is True and bool(cited)
+    prompt = build_prompt(question, hits)
+    tokens_in = tokens_out = 0
+    seconds = 0.0
+    # The model forgets its citations in 2 to 3% of answers, mostly correct ones, so it gets
+    # a second chance. An answer that still cites nothing can't be checked and is refused.
+    for attempt in (prompt, prompt + CITE_REMINDER):
+        generation = llm.generate_json(model, system=SYSTEM, prompt=attempt, schema=SCHEMA)
+        tokens_in += generation.tokens_in
+        tokens_out += generation.tokens_out
+        seconds += generation.seconds
+        answerable = generation.data.get("answerable") is True
+        text, cited = extract_citations(str(generation.data.get("answer", "")), len(hits))
+        if cited or not (answerable and text):
+            break
+    answered = answerable and bool(cited)
     return Answer(
         text=text if answered else NO_ANSWER,
         answered=answered,
         citations=[_citation(n, hits[n - 1]) for n in cited] if answered else [],
-        tokens_in=generation.tokens_in,
-        tokens_out=generation.tokens_out,
-        seconds=generation.seconds,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        seconds=seconds,
     )
 
 

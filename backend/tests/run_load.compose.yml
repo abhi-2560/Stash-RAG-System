@@ -1,0 +1,31 @@
+# Added to docker-compose.yml by run_load.py: a separate stack with its own name, ports, and
+# data, and a stand-in for Gemini that enforces the free tier's embedding limit.
+name: rag-lab-load
+
+x-env: &env
+  GEMINI_API_KEY: fake
+  GEMINI_BASE_URL: http://gemini:8190/v1beta
+
+services:
+  db:
+    ports: !override ["127.0.0.1:15434:5432"]
+  migrate:
+    image: rag-lab-load
+    environment: *env
+  api:
+    image: rag-lab-load
+    environment: *env
+    ports: !override ["127.0.0.1:18200:8000"]
+  worker:
+    image: rag-lab-load
+    environment: *env
+  gemini:
+    image: rag-lab-load
+    build: ./backend
+    command: uvicorn --app-dir /tests fake_gemini:app --host 0.0.0.0 --port 8190 --log-level warning
+    environment:
+      DATABASE_URL: postgresql://unused
+      FAKE_GEMINI_TOKENS_PER_MINUTE: ${LOAD_TOKENS_PER_MINUTE:-30000}
+      FAKE_GEMINI_SECONDS: 1.5
+    ports: ["127.0.0.1:18290:8190"]
+    volumes: ["./backend/tests:/tests:ro"]

@@ -37,7 +37,7 @@ uv run pytest -m pdf                     # real PDF conversion; downloads the mo
 uv run ruff format . && uv run ruff check .
 docker compose stop api worker           # then run them from source, each in a terminal:
 uv run uvicorn app.main:app --reload
-PYTHONPATH=. uv run procrastinate --app=app.worker.app worker
+PYTHONPATH=. uv run procrastinate --app=app.worker.app worker --concurrency 4
 ```
 
 For the frontend, with [pnpm](https://pnpm.io), from `frontend/`:
@@ -47,6 +47,14 @@ pnpm install
 docker compose stop web && pnpm dev      # http://localhost:3001
 pnpm lint && pnpm test                   # `pnpm format` fixes formatting
 pnpm gen:api                             # after changing the API
+pnpm test:e2e                            # browser tests; see frontend/e2e/README.md
+```
+
+To see how the app copes with a 500-page PDF, many uploads, and many questions at once, run this
+from `backend/`. It uses its own copy of the stack and takes about 25 minutes:
+
+```sh
+PYTHONPATH=. uv run python tests/run_load.py
 ```
 
 ## Measure quality

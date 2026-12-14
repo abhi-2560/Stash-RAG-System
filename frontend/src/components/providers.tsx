@@ -5,10 +5,21 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { shouldRetry } from "@/lib/api";
 
-/** A different user gets a new cache, so nobody sees the previous person's data. */
-export function Providers({ children }: { children: ReactNode }) {
-  const { userId } = useAuth();
-  return <Cache key={userId}>{children}</Cache>;
+/**
+ * A different user gets a new cache, so nobody sees the previous person's data.
+ *
+ * Changing the key rebuilds the whole page and empties its fields. useAuth() has no user until
+ * Clerk loads, so until then the key comes from the server, which already knows who it is.
+ */
+export function Providers({
+  initialUserId,
+  children,
+}: {
+  initialUserId: string;
+  children: ReactNode;
+}) {
+  const { isLoaded, userId } = useAuth();
+  return <Cache key={isLoaded ? userId : initialUserId}>{children}</Cache>;
 }
 
 function Cache({ children }: { children: ReactNode }) {

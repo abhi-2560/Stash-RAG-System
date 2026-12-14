@@ -1,11 +1,9 @@
-import hashlib
-import math
 import os
-import re
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 
+import fake_gemini
 import psycopg
 import pytest
 from alembic import command
@@ -18,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.api.query import get_answer_model, get_llm
 from app.auth.clerk import ClerkUnavailable, InvalidToken, get_clerk_users, get_token_verifier
 from app.config import ClerkSettings, GeminiSettings, get_settings, sqlalchemy_url
-from app.db.models import EMBEDDING_DIMENSIONS, Document, Membership, Tenant, User
+from app.db.models import Document, Membership, Tenant, User
 from app.db.session import get_session
 from app.main import app
 from app.providers.llm import Generation
@@ -78,6 +76,7 @@ class FakeLLM:
 
     def __init__(self) -> None:
         self.reply: dict = {"answerable": True, "answer": "Yes [S1]"}
+        self.next_replies: list[dict] = []  # used up first
         self.error: Exception | None = None
         self.prompts: list[str] = []
         self.embedded: list[str] = []
@@ -85,12 +84,7 @@ class FakeLLM:
     def _embed(self, text: str) -> list[float]:
         if self.error:
             raise self.error
-        vector = [0.001] * EMBEDDING_DIMENSIONS
-        for word in re.findall(r"\w+", text.lower()):
-            digest = hashlib.sha256(word.encode()).digest()
-            vector[int.from_bytes(digest[:4]) % EMBEDDING_DIMENSIONS] += 1
-        length = math.sqrt(sum(x * x for x in vector))
-        return [x / length for x in vector]
+        return fake_gemini.embed(text)
 
     def embed_documents(self, model, texts, *, title):
         self.embedded += texts
@@ -103,7 +97,8 @@ class FakeLLM:
         if self.error:
             raise self.error
         self.prompts.append(prompt)
-        return Generation(data=self.reply, tokens_in=100, tokens_out=10)
+        reply = self.next_replies.pop(0) if self.next_replies else self.reply
+        return Generation(data=reply, tokens_in=100, tokens_out=10, seconds=1)
 
 
 @pytest.fixture

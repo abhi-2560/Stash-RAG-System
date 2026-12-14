@@ -82,6 +82,8 @@ class GeminiSettings(BaseSettings):
 
     gemini_api_key: SecretStr = Field(min_length=1)
     answer_model: str = DEFAULT_ANSWER_MODEL
+    # Browser and load tests point this at tests/fake_gemini.py.
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
 
 
 def _frontend_api_host(publishable_key: str) -> str:

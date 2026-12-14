@@ -35,9 +35,11 @@ def ingest(
     title, doc_type, storage_path = document.title, document.doc_type, document.storage_path
     session.commit()
 
-    parsed = parse(storage.read(storage_path), doc_type)
-    parsed_path = f"{document_dir(tenant_id, document_id)}/parsed.md"
-    storage.write(parsed_path, parsed.text.encode())
+    parsed_path = f"{document_dir(tenant_id, document_id)}/parsed.json"
+    parsed = load_parsed(storage, parsed_path)
+    if parsed is None:
+        parsed = parse(storage.read(storage_path), doc_type)
+        storage.write(parsed_path, parsed.to_json())
 
     chunks = chunk_and_embed(
         llm, parsed, title=title, chunk_size=chunk_size, overlap=overlap, embed_model=embed_model
@@ -65,6 +67,15 @@ def ingest(
     document.chunk_count = len(chunks)
     session.commit()
     logger.info("document %s: %d chunks", document_id, len(chunks))
+
+
+def load_parsed(storage: Storage, path: str) -> ParsedDocument | None:
+    """Text extracted by an earlier attempt. Reading a large PDF takes minutes, and a
+    document's file never changes."""
+    try:
+        return ParsedDocument.from_json(storage.read(path))
+    except FileNotFoundError:
+        return None
 
 
 def chunk_and_embed(

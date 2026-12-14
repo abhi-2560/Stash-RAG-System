@@ -24,8 +24,10 @@ RETRIES = 3
 @lru_cache
 def get_patient_llm() -> LLMClient:
     """Waits out per-minute rate limits instead of failing the job."""
-    key = get_gemini_settings().gemini_api_key.get_secret_value()
-    return GeminiClient(key, retries=8, max_wait=70)
+    settings = get_gemini_settings()
+    key = settings.gemini_api_key.get_secret_value()
+    # 12 growing waits add up to about 4 minutes, enough when several files share the limit.
+    return GeminiClient(key, retries=12, max_wait=70, base_url=settings.gemini_base_url)
 
 
 @app.task(

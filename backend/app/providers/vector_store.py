@@ -10,6 +10,11 @@ from sqlalchemy.orm import Session
 
 from app.db.models import Chunk
 
+# How many candidates the approximate index considers. With pgvector's default of 40, it
+# missed the best passage for 10 of 72 questions on a 500-page test document; with 200, for
+# none. The difference is a few milliseconds.
+EF_SEARCH = 200
+
 
 @dataclass(frozen=True)
 class NewChunk:
@@ -109,6 +114,7 @@ class PgVectorStore:
         # The version must be a literal in the SQL. As a bound parameter, Postgres can't
         # match it to the partial index once it reuses a generic plan, and scans the table.
         version = literal_column(str(int(index_version_id)))
+        self._session.execute(text(f"SET LOCAL hnsw.ef_search = {EF_SEARCH}"))
         rows = self._session.execute(
             select(
                 Chunk.id,

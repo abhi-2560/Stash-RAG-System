@@ -4,7 +4,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -15,6 +15,10 @@ from app.db.models import EMBEDDING_DIMENSIONS
 logger = logging.getLogger(__name__)
 
 EMBED_BATCH_SIZE = 100  # Gemini's limit per request
+# The free tier allows 30,000 tokens a minute, and rejects a single request above that every
+# time. This is about 6,000 tokens of English, and still below the limit for languages with
+# a token per character. Smaller requests also leave room for questions in between.
+EMBED_BATCH_CHARS = 24_000
 
 
 class LLMError(Exception):
@@ -35,6 +39,20 @@ class Generation:
     tokens_in: int
     tokens_out: int
     seconds: float = 0  # the successful request only, without waits for rate limits
+
+
+def embed_batches(texts: Sequence[str]) -> Iterator[Sequence[str]]:
+    """Split texts into requests that respect both limits. Order is kept."""
+    start = size = 0
+    for end, text in enumerate(texts):
+        if end > start and (
+            end - start == EMBED_BATCH_SIZE or size + len(text) > EMBED_BATCH_CHARS
+        ):
+            yield texts[start:end]
+            start, size = end, 0
+        size += len(text)
+    if start < len(texts):
+        yield texts[start:]
 
 
 class LLMClient(Protocol):
@@ -60,6 +78,7 @@ class GeminiClient:
         retries: int,
         max_wait: float,
         timeout: float = 60,
+        base_url: str = "https://generativelanguage.googleapis.com/v1beta",
         transport: httpx2.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -67,7 +86,7 @@ class GeminiClient:
         self._max_wait = max_wait
         self._sleep = sleep
         self._client = httpx2.Client(
-            base_url="https://generativelanguage.googleapis.com/v1beta",
+            base_url=base_url,
             headers={"x-goog-api-key": api_key},
             timeout=timeout,
             transport=transport,
@@ -75,8 +94,7 @@ class GeminiClient:
 
     def embed_documents(self, model: str, texts: Sequence[str], *, title: str) -> list[list[float]]:
         vectors: list[list[float]] = []
-        for start in range(0, len(texts), EMBED_BATCH_SIZE):
-            batch = texts[start : start + EMBED_BATCH_SIZE]
+        for batch in embed_batches(texts):
             vectors += self._embed(model, batch, {"taskType": "RETRIEVAL_DOCUMENT", "title": title})
         return vectors
 
@@ -139,7 +157,9 @@ class GeminiClient:
     def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         attempt = 0
         while True:
-            wait = 2.0**attempt
+            # Google may suggest a wait of milliseconds that doesn't help. Growing the wait
+            # keeps such answers from using up all retries before the minute is over.
+            wait = min(2.0**attempt, 30)
             try:
                 response = self._client.post(path, json=payload)
             except httpx2.TransportError as exc:
@@ -150,7 +170,7 @@ class GeminiClient:
                     body["_seconds"] = response.elapsed.total_seconds()
                     return body
                 error, suggested_wait = _read_error(response)
-                wait = suggested_wait or wait
+                wait = max(wait, suggested_wait or 0)
             can_retry = isinstance(error, LLMUnavailable) and not isinstance(
                 error, LLMQuotaExhausted
             )
