@@ -16,7 +16,7 @@ from app.documents.parsing import ParsedDocument
 from app.main import app
 from app.providers.llm import LLMError, LLMQuotaExhausted, LLMUnavailable
 from app.providers.storage import LocalStorage, get_storage
-from app.providers.vector_store import PgVectorStore
+from app.providers.vector_store import EF_SEARCH, PgVectorStore
 from app.rag.prompt import CITE_REMINDER, extract_citations
 from app.rag.service import NO_ANSWER
 
@@ -143,7 +143,7 @@ def test_ingestion(client, session, storage, llm, world, add) -> None:
     document = session.get(Document, add())
     assert (document.status, document.error, document.chunk_count) == ("ready", None, 1)
     (chunk,) = session.scalars(select(Chunk))
-    parsed = storage.read(document.parsed_path).decode()
+    parsed = ParsedDocument.from_json(storage.read(document.parsed_path)).text
     assert parsed[chunk.char_start : chunk.char_end] == chunk.content == BACKUPS.decode()
     assert (chunk.tenant_id, chunk.doc_title) == (world.a.id, "ops")
 
@@ -189,6 +189,24 @@ def test_temporary_failure_is_retried_then_reported(session, client, llm, world,
     llm.error = None
     run_job(jobs(session)[0])
     assert (document.status, document.error) == ("ready", None)
+
+
+def test_retry_doesnt_read_the_file_again(session, client, llm, world, run_job, monkeypatch):
+    parsed = []
+
+    def parse(data: bytes, doc_type: str) -> ParsedDocument:
+        parsed.append(doc_type)
+        return ParsedDocument("About apples.\n\nAbout oranges.\n\n", (0, 15))
+
+    monkeypatch.setattr("app.documents.ingestion.parse", parse)
+    upload(client, b"%PDF-", "fruit.pdf")
+    llm.error = LLMUnavailable("busy")
+    with pytest.raises(LLMUnavailable):
+        run_job(jobs(session)[0])
+    llm.error = None
+    run_job(jobs(session)[0], attempts=1)
+    assert parsed == ["pdf"]
+    assert session.scalars(select(Chunk.page).order_by(Chunk.page)).all() == [1, 2]
 
 
 def test_other_failures_are_reported(session, client, llm, world, run_job) -> None:
@@ -352,6 +370,7 @@ def test_version_is_a_literal_so_the_vector_index_is_usable(session, llm, world,
         tenant_id=world.a.id, index_version_id=7, embedding=[0.1] * 1024, limit=5
     )
     del session.execute
+    assert session.scalar(text("SHOW hnsw.ef_search")) == str(EF_SEARCH)
     assert "index_version_id = 7" in str(statements[-1].compile(session.connection()))
 
 

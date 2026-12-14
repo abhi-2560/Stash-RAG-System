@@ -19,8 +19,9 @@ router = APIRouter(prefix="/tenants/{tenant_slug}", tags=["query"])
 @lru_cache
 def get_llm() -> LLMClient:
     """Fails fast: a person is waiting."""
-    key = get_gemini_settings().gemini_api_key.get_secret_value()
-    return GeminiClient(key, retries=1, max_wait=3)
+    settings = get_gemini_settings()
+    key = settings.gemini_api_key.get_secret_value()
+    return GeminiClient(key, retries=1, max_wait=3, base_url=settings.gemini_base_url)
 
 
 def get_answer_model() -> str:

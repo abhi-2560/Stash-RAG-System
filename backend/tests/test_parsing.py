@@ -1,6 +1,8 @@
 """Real Docling conversions."""
 
 import io
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import docx
 import pytest
@@ -9,7 +11,12 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
 
-from app.documents.parsing import ParsedDocument, UnreadableDocument, parse
+from app.documents.parsing import (
+    PAGES_AT_ONCE,
+    ParsedDocument,
+    UnreadableDocument,
+    parse,
+)
 from app.documents.uploads import InvalidUpload, check_upload
 
 
@@ -75,6 +82,37 @@ def test_pdf_pages_stay_correct_after_a_blank_page() -> None:
     parsed = parse(make_pdf("First page about apples.", "", "Third page about oranges."), "pdf")
     assert parsed.page_at(parsed.text.index("apples")) == 1
     assert parsed.page_at(parsed.text.index("oranges")) == 3
+
+
+def test_text_from_another_parser_version_is_not_reused(monkeypatch) -> None:
+    parsed = ParsedDocument("a\n\nb", (0, 3))
+    stored = parsed.to_json()
+    assert ParsedDocument.from_json(stored) == parsed
+    monkeypatch.setattr("app.documents.parsing.PARSER", "newer")
+    assert ParsedDocument.from_json(stored) is None
+
+
+@pytest.mark.pdf
+def test_large_pdf_takes_turns_with_a_small_one() -> None:
+    parse(make_pdf("Warm up."), "pdf")  # loads the models
+    pages = [f"Page number {n} is about topic{n}." for n in range(1, 8 * PAGES_AT_ONCE + 4)]
+    finished = []
+
+    def run(name: str, data: bytes) -> ParsedDocument:
+        parsed = parse(data, "pdf")
+        finished.append(name)
+        return parsed
+
+    with ThreadPoolExecutor() as pool:
+        large = pool.submit(run, "large", make_pdf(*pages))
+        time.sleep(0.3)
+        small = pool.submit(run, "small", make_pdf("A small file."))
+    assert "small file" in small.result().text
+    assert finished == ["small", "large"]
+    # Reading in parts changes nothing about where each page is.
+    parsed = large.result()
+    for number in (1, 10, 11, 20, 83):
+        assert parsed.page_at(parsed.text.index(f"topic{number}.")) == number
 
 
 @pytest.mark.pdf

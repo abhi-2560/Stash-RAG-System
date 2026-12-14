@@ -1,5 +1,6 @@
 import json
 
+import fake_gemini
 import httpx2
 import pytest
 
@@ -97,6 +98,13 @@ def test_gives_up_after_retries_or_when_the_wait_is_too_long() -> None:
     assert impatient.waits == []
 
 
+def test_tiny_suggested_waits_still_outlast_the_minute() -> None:
+    """Google sometimes suggests milliseconds. Following that used up every retry in seconds."""
+    gemini = Gemini(*[rate_limit("PerMinute", "0.2s")] * 8, answer("{}"), retries=8)
+    assert gemini.generate().data == {}
+    assert sum(gemini.waits) > 60
+
+
 def test_daily_quota_is_not_retried() -> None:
     gemini = Gemini(rate_limit("EmbedRequestsPerDayPerProject-FreeTier"))
     with pytest.raises(LLMQuotaExhausted):
@@ -137,3 +145,29 @@ def test_storage_stays_in_its_folder(storage: LocalStorage, path: str) -> None:
     for action in (storage.read, storage.delete_dir, lambda p: storage.write(p, b"")):
         with pytest.raises(ValueError):
             action(path)
+
+
+def test_large_documents_fit_the_free_tiers_token_limit(monkeypatch) -> None:
+    """Google rejects any single request above 30,000 tokens a minute, however often it is
+    repeated. 100 full-size chunks in one request are above it."""
+    monkeypatch.setattr(fake_gemini, "TOKENS_PER_MINUTE", 30_000)
+    clock = [1000.0]
+    monkeypatch.setattr(fake_gemini.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(fake_gemini, "spent", [])
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        result = fake_gemini.embed_batch(json.loads(request.content))
+        if isinstance(result, dict):
+            return httpx2.Response(200, json=result)
+        return httpx2.Response(result.status_code, content=result.body)
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    client = GeminiClient(
+        "key", retries=8, max_wait=70, transport=httpx2.MockTransport(handle), sleep=sleep
+    )
+    chunks = [f"{n} " + "x" * 1590 for n in range(400)]
+    vectors = client.embed_documents("m", chunks, title="T")
+    assert vectors == [fake_gemini.embed(chunk) for chunk in chunks]  # all of them, in order
+    assert clock[0] - 1000 < 6 * 60  # 152,000 tokens need at least five minutes

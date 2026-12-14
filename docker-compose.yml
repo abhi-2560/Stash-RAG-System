@@ -61,7 +61,8 @@ services:
 
   worker:
     <<: *backend
-    command: procrastinate --app=app.worker.app worker
+    # Files mostly wait for the embedding service, so several can be in progress at once.
+    command: procrastinate --app=app.worker.app worker --concurrency 4
     volumes:
       - doc-data:/data
     depends_on: *after-migrate

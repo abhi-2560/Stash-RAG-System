@@ -1,4 +1,4 @@
-"""Background jobs. Run with: procrastinate --app=app.worker.app worker"""
+"""Background jobs. Run with: procrastinate --app=app.worker.app worker --concurrency 4"""
 
 import logging
 
