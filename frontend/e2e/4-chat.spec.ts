@@ -7,7 +7,7 @@ test.use({ storageState: signedIn("owner") });
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/t/default/chat");
-  await expect(page.getByText("What would you like to know?")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toBeAttached(); // history is loaded
 });
 
 test("an answer links to the passage it came from", async ({ page }) => {
@@ -33,9 +33,10 @@ test("Enter sends, Shift+Enter starts a new line, blank questions don't go", asy
   await box.fill("How long are");
   await box.press("Shift+Enter");
   await box.pressSequentially("backups kept?");
-  await expect(page.getByRole("article")).toHaveCount(0);
+  const before = await page.getByRole("article").count();
   await box.press("Enter");
-  await expect(page.getByRole("article")).toContainText("35 days");
+  await expect(page.getByRole("article")).toHaveCount(before + 1);
+  await expect(page.getByRole("article").last()).toContainText("35 days");
   await expect(box).toHaveValue("");
 });
 

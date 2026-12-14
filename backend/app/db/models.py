@@ -126,6 +126,8 @@ class Document(Base):
     status: Mapped[str] = mapped_column(server_default="pending")
     error: Mapped[str | None]
     chunk_count: Mapped[int] = mapped_column(server_default=text("0"))
+    # Once this document is ready, older ones with the same name and type are deleted.
+    replace_older: Mapped[bool] = mapped_column(server_default=text("false"))
     created_at: Mapped[datetime] = created_now()
 
 

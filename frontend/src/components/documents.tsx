@@ -1,9 +1,10 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { FileUp, LoaderCircle, Trash2, X } from "lucide-react";
-import { useRef, useState, type DragEvent } from "react";
-import { InlineError, LoadError } from "@/components/states";
+import { Download, ExternalLink, FileUp, LoaderCircle, RotateCw, Trash2, X } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { ConfirmDialog, useDialog } from "@/components/confirm-dialog";
+import { ErrorText, InlineError, LoadError } from "@/components/states";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -16,20 +17,33 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { unwrap, useApi, type Document } from "@/lib/api";
+import { ApiError, unwrap, useApi, type Document } from "@/lib/api";
 import { timeAgo, UPLOAD_EXTENSIONS, uploadProblem } from "@/lib/format";
-import { keys, useDocuments } from "@/lib/queries";
+import { isViewable, useOpenDocument } from "@/lib/open-document";
+import { isWorking, keys, useDocuments } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 export function Documents({ slug }: { slug: string }) {
+  const api = useApi();
+  const queries = useQueryClient();
   const documents = useDocuments(slug);
-  const [toDelete, setToDelete] = useState<Document | null>(null);
+  const toDelete = useDialog<Document>();
+
+  async function remove() {
+    if (!toDelete.item) return;
+    await unwrap(
+      api.DELETE("/tenants/{tenant_slug}/documents/{document_id}", {
+        params: { path: { tenant_slug: slug, document_id: toDelete.item.id } },
+      }),
+    );
+    await queries.invalidateQueries({ queryKey: keys.documents(slug) });
+  }
 
   if (documents.error && !documents.data) {
     return <LoadError error={documents.error} retry={() => documents.refetch()} />;
   }
   return (
-    <main className="mx-auto max-w-4xl space-y-6 px-4 py-8">
+    <main className="mx-auto max-w-5xl space-y-6 px-4 py-8">
       <h1 className="text-xl font-semibold">Documents</h1>
       <Upload slug={slug} />
       {!documents.data ? (
@@ -44,17 +58,51 @@ export function Documents({ slug }: { slug: string }) {
       ) : (
         <ul className="divide-y border-y">
           {documents.data.map((document) => (
-            <Row key={document.id} document={document} onDelete={() => setToDelete(document)} />
+            <Row
+              key={document.id}
+              slug={slug}
+              document={document}
+              onDelete={() => toDelete.show(document)}
+            />
           ))}
         </ul>
       )}
-      <DeleteDialog slug={slug} document={toDelete} onClose={() => setToDelete(null)} />
+      <ConfirmDialog
+        open={toDelete.open}
+        title={`Delete “${toDelete.item?.title}”?`}
+        description="It will no longer be used for answers. This can't be undone."
+        confirm="Delete document"
+        cancel="Keep document"
+        action={remove}
+        onClose={toDelete.close}
+      />
     </main>
   );
 }
 
-function Row({ document, onDelete }: { document: Document; onDelete: () => void }) {
-  const working = document.status === "pending" || document.status === "processing";
+function Row({
+  slug,
+  document,
+  onDelete,
+}: {
+  slug: string;
+  document: Document;
+  onDelete: () => void;
+}) {
+  const api = useApi();
+  const queries = useQueryClient();
+  const original = useOpenDocument(slug);
+  const retry = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.POST("/tenants/{tenant_slug}/documents/{document_id}/retry", {
+          params: { path: { tenant_slug: slug, document_id: document.id } },
+        }),
+      ),
+    onSettled: () => queries.invalidateQueries({ queryKey: keys.documents(slug) }),
+  });
+  const error = original.error ?? retry.error;
+
   return (
     <li className="flex items-center gap-3 py-3">
       <span className="bg-muted text-muted-foreground w-13 shrink-0 rounded-sm py-1 text-center font-mono text-xs uppercase">
@@ -68,21 +116,51 @@ function Row({ document, onDelete }: { document: Document; onDelete: () => void 
           <InlineError>{document.error ?? "This file could not be processed."}</InlineError>
         ) : (
           <p className="text-muted-foreground flex items-center gap-1.5 text-sm">
-            {working && <LoaderCircle className="size-3.5 motion-safe:animate-spin" />}
+            {isWorking(document) && (
+              <LoaderCircle className="size-3.5 shrink-0 motion-safe:animate-spin" />
+            )}
             {document.status === "pending" && "Waiting to be processed"}
             {document.status === "processing" && "Reading the document"}
             {document.status === "ready" && `Ready · added ${timeAgo(document.createdAt)}`}
+            {isWorking(document) && document.replaceOlder && " · replaces the older version"}
           </p>
         )}
+        {document.status === "failed" && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-1.5"
+            disabled={retry.isPending}
+            aria-label={`Retry ${document.title}`}
+            onClick={() => retry.mutate()}
+          >
+            <RotateCw />
+            Retry
+          </Button>
+        )}
+        {error && <ErrorText error={error} />}
       </div>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label={`Delete ${document.title}`}
-        onClick={onDelete}
-      >
-        <Trash2 />
-      </Button>
+      <div className="flex shrink-0">
+        <Button
+          variant="ghost"
+          size="icon"
+          disabled={original.isPending}
+          title={isViewable(document) ? "Open the file" : "Download the file"}
+          aria-label={`${isViewable(document) ? "Open" : "Download"} ${document.title}`}
+          onClick={() => original.open(document)}
+        >
+          {isViewable(document) ? <ExternalLink /> : <Download />}
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          title="Delete"
+          aria-label={`Delete ${document.title}`}
+          onClick={onDelete}
+        >
+          <Trash2 />
+        </Button>
+      </div>
     </li>
   );
 }
@@ -90,74 +168,118 @@ function Row({ document, onDelete }: { document: Document; onDelete: () => void 
 type Failure = { id: number; name: string; message: string };
 let nextFailure = 0;
 
+type Choice = "reject" | "replace" | "keep";
+type Job = { file: File; sameName: Choice };
+
+/** Browsers then ask before the page is closed or reloaded. */
+function warnBeforeLeaving(event: BeforeUnloadEvent) {
+  event.preventDefault();
+}
+
 function Upload({ slug }: { slug: string }) {
   const api = useApi();
   const queries = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
-  const [queue, setQueue] = useState<{ name: string; left: number } | null>(null);
+  const waiting = useRef<Job[]>([]);
+  const running = useRef(false);
+  const [progress, setProgress] = useState<{ name: string; left: number } | null>(null);
   const [failures, setFailures] = useState<Failure[]>([]);
   const [dragging, setDragging] = useState(false);
+  const sameName = useDialog<File[]>();
 
-  async function upload(files: File[]) {
-    if (queue || files.length === 0) return;
+  function send({ file, sameName }: Job) {
+    return unwrap(
+      api.POST("/tenants/{tenant_slug}/documents", {
+        params: { path: { tenant_slug: slug } },
+        body: { file: file as unknown as string, sameName }, // the generated type has no File
+        bodySerializer: () => {
+          const form = new FormData();
+          form.append("file", file);
+          form.append("sameName", sameName);
+          return form;
+        },
+      }),
+    );
+  }
+
+  async function upload(files: File[], choice: Choice = "reject") {
+    waiting.current.push(...files.map((file) => ({ file, sameName: choice })));
+    if (running.current) {
+      // The loop below is still going and will get to these.
+      setProgress((now) => now && { ...now, left: waiting.current.length });
+      return;
+    }
+    if (waiting.current.length === 0) return;
+    running.current = true;
+    window.addEventListener("beforeunload", warnBeforeLeaving);
     setFailures([]);
-    // One at a time: the server processes them one after another anyway.
-    for (const [index, file] of files.entries()) {
-      setQueue({ name: file.name, left: files.length - index });
+    const taken: File[] = [];
+    // One at a time, so that a slow connection isn't shared between files.
+    for (let job = waiting.current.shift(); job; job = waiting.current.shift()) {
+      const { file } = job;
+      setProgress({ name: file.name, left: waiting.current.length });
       try {
         const problem = uploadProblem(file);
         if (problem) throw new Error(problem);
-        await unwrap(
-          api.POST("/tenants/{tenant_slug}/documents", {
-            params: { path: { tenant_slug: slug } },
-            body: { file: file as unknown as string }, // the generated type has no File
-            bodySerializer: () => {
-              const form = new FormData();
-              form.append("file", file);
-              return form;
-            },
-          }),
-        );
+        await send(job);
         await queries.invalidateQueries({ queryKey: keys.documents(slug) });
       } catch (error) {
-        const { message } = error as Error;
-        setFailures((all) => [...all, { id: nextFailure++, name: file.name, message }]);
+        if (error instanceof ApiError && error.code === "name_taken") {
+          taken.push(file); // asked about once the others are done
+        } else {
+          const { message } = error as Error;
+          setFailures((all) => [...all, { id: nextFailure++, name: file.name, message }]);
+        }
       }
     }
-    setQueue(null);
+    running.current = false;
+    window.removeEventListener("beforeunload", warnBeforeLeaving);
+    setProgress(null);
+    if (taken.length > 0) sameName.show(taken);
   }
 
-  function onDrop(event: DragEvent) {
+  // The whole page accepts files. Next to a small target, browsers would open the file instead
+  // and leave the app.
+  const onDrag = useEffectEvent((event: DragEvent) => {
+    if (!event.dataTransfer?.types.includes("Files")) return;
     event.preventDefault();
-    setDragging(false);
-    void upload([...event.dataTransfer.files]);
-  }
+    setDragging(event.type === "dragover");
+    if (event.type === "drop") void upload([...event.dataTransfer.files]);
+  });
+  useEffect(() => {
+    const drag = (event: DragEvent) => onDrag(event);
+    const leave = (event: DragEvent) => {
+      if (!event.relatedTarget) setDragging(false); // out of the window, not onto a child
+    };
+    window.addEventListener("dragover", drag);
+    window.addEventListener("drop", drag);
+    window.addEventListener("dragleave", leave);
+    return () => {
+      window.removeEventListener("dragover", drag);
+      window.removeEventListener("drop", drag);
+      window.removeEventListener("dragleave", leave);
+    };
+  }, []);
 
   return (
     <section aria-label="Add documents" className="space-y-3">
       <div
-        onDragOver={(event) => {
-          event.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={onDrop}
         className={cn(
           "border-input flex flex-wrap items-center justify-between gap-4 rounded-xl border border-dashed p-5",
           dragging && "border-primary bg-accent",
         )}
       >
-        <div>
-          <p className="font-medium">
-            {queue
-              ? `Uploading ${queue.name}${queue.left > 1 ? ` and ${queue.left - 1} more` : ""}`
+        <div className="min-w-0">
+          <p className="font-medium wrap-anywhere" aria-live="polite">
+            {progress
+              ? `Uploading ${progress.name}${progress.left > 0 ? ` and ${progress.left} more` : ""}`
               : "Drop files here"}
           </p>
           <p className="text-muted-foreground text-sm">PDF, DOCX, HTML, or Markdown, up to 25 MB</p>
         </div>
-        <Button disabled={queue !== null} onClick={() => input.current?.click()}>
-          {queue ? <LoaderCircle className="motion-safe:animate-spin" /> : <FileUp />}
-          Choose files
+        <Button onClick={() => input.current?.click()}>
+          {progress ? <LoaderCircle className="motion-safe:animate-spin" /> : <FileUp />}
+          {progress ? "Add more files" : "Choose files"}
         </Button>
         <input
           ref={input}
@@ -174,80 +296,76 @@ function Upload({ slug }: { slug: string }) {
         />
       </div>
       {failures.length > 0 && (
-        <ul role="alert" className="space-y-1 text-sm">
-          {failures.map((failure) => (
-            <li key={failure.id} className="flex items-start gap-2">
-              <span className="min-w-0 flex-1 break-words">
-                <span className="font-medium">{failure.name}</span>{" "}
-                <span className="text-destructive">{failure.message}</span>
-              </span>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={`Dismiss the message about ${failure.name}`}
-                onClick={() => setFailures((all) => all.filter((f) => f.id !== failure.id))}
-              >
-                <X />
-              </Button>
-            </li>
-          ))}
-        </ul>
+        <div role="alert">
+          <ul className="space-y-1 text-sm">
+            {failures.map((failure) => (
+              <li key={failure.id} className="flex items-start gap-2">
+                <span className="min-w-0 flex-1 break-words">
+                  <span className="font-medium">{failure.name}</span>{" "}
+                  <span className="text-destructive">{failure.message}</span>
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={`Dismiss the message about ${failure.name}`}
+                  onClick={() => setFailures((all) => all.filter((f) => f.id !== failure.id))}
+                >
+                  <X />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
+      <SameNameDialog
+        files={sameName.item ?? []}
+        open={sameName.open}
+        onClose={sameName.close}
+        onChoose={(choice) => void upload(sameName.item ?? [], choice)}
+      />
     </section>
   );
 }
 
-function DeleteDialog({
-  slug,
-  document,
+function SameNameDialog({
+  files,
+  open,
   onClose,
+  onChoose,
 }: {
-  slug: string;
-  document: Document | null;
+  files: File[];
+  open: boolean;
   onClose: () => void;
+  onChoose: (choice: Choice) => void;
 }) {
-  const api = useApi();
-  const queries = useQueryClient();
-  const remove = useMutation({
-    mutationFn: (id: string) =>
-      unwrap(
-        api.DELETE("/tenants/{tenant_slug}/documents/{document_id}", {
-          params: { path: { tenant_slug: slug, document_id: id } },
-        }),
-      ),
-    onSuccess: async () => {
-      await queries.invalidateQueries({ queryKey: keys.documents(slug) });
-      close();
-    },
-  });
-
-  function close() {
-    remove.reset();
-    onClose();
-  }
-
+  const one = files.length === 1;
   return (
-    <AlertDialog open={document !== null} onOpenChange={(open) => !open && close()}>
+    <AlertDialog open={open} onOpenChange={(next) => !next && onClose()}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete “{document?.title}”?</AlertDialogTitle>
+          <AlertDialogTitle>
+            {one ? `“${files[0].name}” already exists` : `${files.length} files already exist`}
+          </AlertDialogTitle>
           <AlertDialogDescription>
-            It will no longer be used for answers. This can&apos;t be undone.
+            {one ? "A document with this name" : "Documents with these names"} but different content{" "}
+            {one ? "is" : "are"} already here. If you replace {one ? "it" : "them"}, the old version
+            is used until the new one is ready, then deleted. If you keep both, answers can come
+            from either.
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {remove.error && <InlineError>{remove.error.message}</InlineError>}
+        {!one && (
+          <ul className="max-h-40 list-disc overflow-y-auto pl-5 text-sm wrap-anywhere">
+            {files.map((file, index) => (
+              <li key={index}>{file.name}</li>
+            ))}
+          </ul>
+        )}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={remove.isPending}>Keep document</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            disabled={remove.isPending}
-            onClick={(event) => {
-              event.preventDefault(); // stay open until it worked
-              if (document) remove.mutate(document.id);
-            }}
-          >
-            Delete document
+          <AlertDialogCancel>Don&apos;t upload</AlertDialogCancel>
+          <AlertDialogAction variant="outline" onClick={() => onChoose("keep")}>
+            Keep both
           </AlertDialogAction>
+          <AlertDialogAction onClick={() => onChoose("replace")}>Replace</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

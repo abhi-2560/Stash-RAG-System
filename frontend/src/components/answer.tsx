@@ -2,16 +2,28 @@
 
 import { createContext, use, useId, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
-import ReactMarkdown, { type Components } from "react-markdown";
-import type { Answer, Citation } from "@/lib/api";
-import { citationMarkers, plainPassage } from "@/lib/citations";
+import type { Components } from "react-markdown";
+import { Markdown } from "@/components/markdown";
+import { ErrorText } from "@/components/states";
+import type { Answer, Citation, Document } from "@/lib/api";
+import { citationMarkers, plainPassage, repairTables } from "@/lib/citations";
+import { isViewable, useOpenDocument } from "@/lib/open-document";
 import { cn } from "@/lib/utils";
 
 /** The open source, and the marker that opened it if it was opened from the answer. */
 type Selection = { marker: string; from?: HTMLElement };
 
 /** The answer, with the passages it cites beside it (below it on small screens). */
-export function AnswerView({ answer }: { answer: Answer }) {
+export function AnswerView({
+  slug,
+  answer,
+  documents,
+}: {
+  slug: string;
+  answer: Answer;
+  /** The organization's documents, once they are loaded. */
+  documents?: Document[];
+}) {
   const id = useId();
   const [selection, setSelection] = useState<Selection | null>(null);
   const selected = selection?.marker ?? null;
@@ -42,6 +54,9 @@ export function AnswerView({ answer }: { answer: Answer }) {
           {answer.citations.map((citation, index) => (
             <Source
               key={citation.marker}
+              slug={slug}
+              document={documents?.find((document) => document.id === citation.documentId)}
+              isDeleted={!!documents?.every((document) => document.id !== citation.documentId)}
               id={`${id}-${citation.marker}`}
               number={index + 1}
               citation={citation}
@@ -73,9 +88,6 @@ const CitingContext = createContext<Citing>({ citations: [], selected: null, onS
 // marker would replace its button and drop the keyboard focus on it.
 const components: Components = {
   cite: ({ node }) => <Marker marker={String(node?.properties.dataMarker)} />,
-  // Answers are written by a model that has read untrusted documents, so links are shown
-  // as plain text and images are dropped: either could send data to another site.
-  a: ({ children }) => <>{children}</>,
 };
 
 function AnswerText({
@@ -87,11 +99,13 @@ function AnswerText({
   const plugins = useMemo(() => [citationMarkers(citations)], [citations]);
   return (
     <CitingContext value={{ citations, selected, onSelect }}>
-      <div className="answer max-w-prose min-w-0 leading-relaxed break-words">
-        <ReactMarkdown rehypePlugins={plugins} disallowedElements={["img"]} components={components}>
-          {answer.answer}
-        </ReactMarkdown>
-      </div>
+      <Markdown
+        className="max-w-prose leading-relaxed"
+        rehypePlugins={plugins}
+        components={components}
+      >
+        {answer.answer}
+      </Markdown>
     </CitingContext>
   );
 }
@@ -115,7 +129,13 @@ function Marker({ marker }: { marker: string }) {
   );
 }
 
+const linkStyle =
+  "text-primary focus-visible:ring-ring cursor-pointer rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50";
+
 function Source({
+  slug,
+  document,
+  isDeleted,
   id,
   number,
   citation,
@@ -123,6 +143,9 @@ function Source({
   onToggle,
   onBack,
 }: {
+  slug: string;
+  document?: Document;
+  isDeleted: boolean;
   id: string;
   number: number;
   citation: Citation;
@@ -130,6 +153,7 @@ function Source({
   onToggle: () => void;
   onBack?: () => void;
 }) {
+  const original = useOpenDocument(slug);
   return (
     <li
       id={id}
@@ -148,32 +172,37 @@ function Source({
           <span className="text-muted-foreground font-normal"> · page {citation.page}</span>
         )}
       </p>
-      <p
-        className={cn(
-          "text-muted-foreground mt-1 break-words whitespace-pre-line",
-          open ? "max-h-80 overflow-y-auto" : "line-clamp-3",
-        )}
-        tabIndex={open ? 0 : undefined}
-      >
-        {plainPassage(citation.snippet)}
-      </p>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className="text-primary focus-visible:ring-ring mt-1.5 cursor-pointer rounded-sm font-medium outline-none hover:underline focus-visible:ring-2"
-      >
-        {open ? "Show less" : "Show passage"}
-      </button>
-      {onBack && (
-        <button
-          type="button"
-          onClick={onBack}
-          className="text-primary focus-visible:ring-ring mt-1.5 ml-4 cursor-pointer rounded-sm font-medium outline-none hover:underline focus-visible:ring-2"
-        >
-          Back to answer
-        </button>
+      {open ? (
+        <div className="text-muted-foreground mt-1 max-h-80 overflow-y-auto" tabIndex={0}>
+          <Markdown>{repairTables(citation.snippet)}</Markdown>
+        </div>
+      ) : (
+        <p className="text-muted-foreground mt-1 line-clamp-3 break-words whitespace-pre-line">
+          {plainPassage(citation.snippet)}
+        </p>
       )}
+      <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
+        <button type="button" aria-expanded={open} onClick={onToggle} className={linkStyle}>
+          {open ? "Show less" : "Show passage"}
+        </button>
+        {document && (
+          <button
+            type="button"
+            disabled={original.isPending}
+            onClick={() => original.open(document, citation.page)}
+            className={linkStyle}
+          >
+            {isViewable(document) ? "Open document" : "Download document"}
+          </button>
+        )}
+        {isDeleted && <span className="text-muted-foreground">This document has been deleted</span>}
+        {onBack && (
+          <button type="button" onClick={onBack} className={linkStyle}>
+            Back to answer
+          </button>
+        )}
+      </div>
+      {original.error && <ErrorText error={original.error} />}
     </li>
   );
 }

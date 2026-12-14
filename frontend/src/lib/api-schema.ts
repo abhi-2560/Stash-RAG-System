@@ -55,6 +55,9 @@ export interface paths {
          * Upload Document
          * @description Accept a file and process it in the background. Poll the document until its status
          *     is "ready" or "failed". Uploading a failed file again retries it.
+         *
+         *     If a different file with the same name exists, the answer is a 409 whose detail has the
+         *     code "name_taken". Upload again with sameName "replace" or "keep" to decide.
          */
         post: operations["upload_document_tenants__tenant_slug__documents_post"];
         delete?: never;
@@ -76,6 +79,68 @@ export interface paths {
         post?: never;
         /** Delete Document */
         delete: operations["delete_document_tenants__tenant_slug__documents__document_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_slug}/documents/{document_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Document
+         * @description The file as it was uploaded. Anyone may have written it, so browsers are told to save
+         *     it, not to run it.
+         */
+        get: operations["download_document_tenants__tenant_slug__documents__document_id__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_slug}/documents/{document_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Document
+         * @description Process a failed document again, without uploading it again.
+         */
+        post: operations["retry_document_tenants__tenant_slug__documents__document_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_slug}/queries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Queries
+         * @description Your own questions in this tenant, newest first. Nobody else's, even for a super
+         *     admin. For older ones, pass the ID of the last one as `before`.
+         */
+        get: operations["list_queries_tenants__tenant_slug__queries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -140,6 +205,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/tenants/{tenant_slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Tenant
+         * @description Delete the tenant with its documents, questions, and memberships. Its members keep
+         *     their accounts.
+         */
+        delete: operations["delete_tenant_admin_tenants__tenant_slug__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename Tenant
+         * @description The slug stays, so links keep working.
+         */
+        patch: operations["rename_tenant_admin_tenants__tenant_slug__patch"];
+        trace?: never;
+    };
     "/admin/tenants/{tenant_slug}/members": {
         parameters: {
             query?: never;
@@ -186,6 +276,12 @@ export interface components {
              * Format: binary
              */
             file: string;
+            /**
+             * Samename
+             * @default reject
+             * @enum {string}
+             */
+            sameName: "reject" | "replace" | "keep";
         };
         /** CitationOut */
         CitationOut: {
@@ -220,6 +316,8 @@ export interface components {
             error: string | null;
             /** Chunkcount */
             chunkCount: number;
+            /** Replaceolder */
+            replaceOlder: boolean;
             /**
              * Createdat
              * Format: date-time
@@ -282,6 +380,29 @@ export interface components {
             /** Role */
             role: string;
         };
+        /** PastQueryOut */
+        PastQueryOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Answer */
+            answer: string;
+            /** Answered */
+            answered: boolean;
+            /** Citations */
+            citations: components["schemas"]["CitationOut"][];
+            /** Latencyms */
+            latencyMs: number;
+            /** Question */
+            question: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+        };
         /** QueryIn */
         QueryIn: {
             /** Question */
@@ -307,6 +428,11 @@ export interface components {
         TenantIn: {
             /** Slug */
             slug: string;
+            /** Name */
+            name: string;
+        };
+        /** TenantNameIn */
+        TenantNameIn: {
             /** Name */
             name: string;
         };
@@ -528,6 +654,104 @@ export interface operations {
             };
         };
     };
+    download_document_tenants__tenant_slug__documents__document_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_document_tenants__tenant_slug__documents__document_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_queries_tenants__tenant_slug__queries_get: {
+        parameters: {
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PastQueryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     ask_tenants__tenant_slug__query_post: {
         parameters: {
             query?: never;
@@ -618,6 +842,70 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_tenant_admin_tenants__tenant_slug__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_tenant_admin_tenants__tenant_slug__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantNameIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

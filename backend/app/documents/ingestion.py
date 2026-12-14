@@ -10,7 +10,7 @@ from app.db.models import Document
 from app.documents.chunking import chunk_pages
 from app.documents.indexes import ensure_active_index
 from app.documents.parsing import ParsedDocument, parse
-from app.documents.service import get_document
+from app.documents.service import delete_replaced, get_document
 from app.providers.llm import LLMClient
 from app.providers.storage import Storage, document_dir
 from app.providers.vector_store import NewChunk, PgVectorStore
@@ -65,7 +65,11 @@ def ingest(
     document.parsed_path = parsed_path
     document.status = "ready"
     document.chunk_count = len(chunks)
+    # In the same transaction, so a question finds either the old version or the new one.
+    replaced = delete_replaced(session, document)
     session.commit()
+    for old_id in replaced:
+        storage.delete_dir(document_dir(tenant_id, old_id))
     logger.info("document %s: %d chunks", document_id, len(chunks))
 
 

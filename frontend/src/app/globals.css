@@ -97,30 +97,43 @@
   }
 }
 
-/* Markdown inside an answer */
+/* Markdown in answers and passages */
 @layer components {
-  .answer > * + * {
+  .markdown > * + * {
     @apply mt-3;
   }
-  .answer :is(ul, ol) {
+  .markdown :is(ul, ol) {
     @apply space-y-1 pl-5;
   }
-  .answer ul {
+  .markdown ul {
     @apply list-disc;
   }
-  .answer ol {
+  .markdown ol {
     @apply list-decimal;
   }
-  .answer :is(h1, h2, h3, h4) {
+  .markdown :is(h1, h2, h3, h4) {
     @apply font-semibold;
   }
-  .answer code {
+  .markdown code {
     @apply bg-muted rounded-sm px-1 py-0.5 font-mono text-[0.875em];
   }
-  .answer pre {
+  .markdown pre {
     @apply bg-muted overflow-x-auto rounded-lg p-3;
   }
-  .answer pre code {
+  .markdown pre code {
     @apply bg-transparent p-0;
+  }
+  .markdown table {
+    @apply w-full text-left text-[0.9em];
+  }
+  .markdown :is(th, td) {
+    @apply border-b px-2 py-1.5 align-top wrap-normal;
+  }
+  .markdown th {
+    @apply font-semibold;
+  }
+  /* See repairTables() */
+  .markdown thead:not(:has(th:not(:empty))) {
+    @apply hidden;
   }
 }

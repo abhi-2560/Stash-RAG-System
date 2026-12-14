@@ -10,8 +10,12 @@ from uuid import UUID, uuid4
 from app.config import get_settings
 
 
+def tenant_dir(tenant_id: UUID) -> str:
+    return str(tenant_id)
+
+
 def document_dir(tenant_id: UUID, document_id: UUID) -> str:
-    return f"{tenant_id}/docs/{document_id}"
+    return f"{tenant_dir(tenant_id)}/docs/{document_id}"
 
 
 class Storage(Protocol):

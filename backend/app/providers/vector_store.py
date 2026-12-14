@@ -40,6 +40,8 @@ class Hit:
 class VectorStore(Protocol):
     def create_index(self, index_version_id: int) -> None: ...
 
+    def drop_index(self, index_version_id: int) -> None: ...
+
     def replace_document(
         self,
         *,
@@ -71,6 +73,9 @@ class PgVectorStore:
                 f"USING hnsw (embedding vector_cosine_ops) WHERE index_version_id = {version}"
             )
         )
+
+    def drop_index(self, index_version_id: int) -> None:
+        self._session.execute(text(f"DROP INDEX IF EXISTS chunks_hnsw_v{int(index_version_id)}"))
 
     def replace_document(
         self,
