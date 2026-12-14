@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { addDocuments, ask, callApi, row } from "./app";
+import { addDocuments, ask, callApi, deleteDocument } from "./app";
 import { signedIn, testUser, type Role } from "./users";
 
 // One story in order: nobody has access, the owner gives it, and takes it away again.
@@ -73,9 +73,7 @@ for (const role of ["member", "orgAdmin"] as const) {
     await expect(await ask(page, "How long are backups kept?")).toContainText("35 days");
 
     await page.getByRole("link", { name: "Documents", exact: true }).click();
-    await page.getByRole("button", { name: "Delete operations" }).click();
-    await page.getByRole("button", { name: "Delete document" }).click();
-    await expect(row(page, "operations")).toBeHidden();
+    await deleteDocument(page, "operations");
   });
 
   test(`${role} can't reach admin functions or other organizations`, async ({ browser }) => {

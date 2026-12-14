@@ -213,7 +213,10 @@ rag-lab/                 # contents go in this root directory
 | `frontend/src/lib/` | API client, queries, citation markers, formatting, and their tests |
 | `frontend/openapi.json`, `src/lib/api-schema.ts` | Generated. Run `pnpm gen:api` after changing the API |
 | `frontend/Dockerfile` | Standalone Next.js server |
-| `backend/tests/` | 197 tests. Four convert real PDFs and run only with `pytest -m pdf` |
+| `backend/tests/` | 202 tests. Five convert real PDFs and run only with `pytest -m pdf` |
+| `backend/tests/fake_gemini.py` | Stands in for Gemini in browser and load tests, including its embedding limit |
+| `backend/tests/run_load.py` | Heavy-use test, run by hand: 500-page PDF, many uploads and questions at once |
+| `frontend/e2e/`, `frontend/playwright.config.ts` | 35 browser test steps (`pnpm test:e2e`), with real Clerk and a fake Gemini. See its README |
 
 The other modules in the planned layout don't exist yet. Create each one when its step needs it.
 
@@ -227,7 +230,7 @@ The other modules in the planned layout don't exist yet. Create each one when it
 - The worker ran a real job. After a database outage it exits, Docker restarts it, and jobs run again.
 - Data survives recreating the database container.
 - The seed script creates the default tenant and super admin and can be repeated. Both exist in the local database (super admin: `user_3NPxzZOr7AbXfwGt0NrD6hpsRJV`).
-- All 197 backend and 12 frontend tests pass, including upgrade, full downgrade, and a check that fails if models and migrations drift apart.
+- All 202 backend and 12 frontend tests, and all 35 browser test steps, pass, including upgrade, full downgrade, and a check that fails if models and migrations drift apart.
 
 - With a real Clerk session: the first sign-in creates an ordinary user with no access, the seed script promotes them, and the super admin can then list tenants and open one (with an audit entry). Missing, tampered, and expired tokens get a 401.
 - With real Gemini: PDF, DOCX, HTML, and Markdown files were uploaded, processed, and questioned. Answers cite the right document and page, took 1.1 to 1.8 seconds (12 questions), and were refused when the documents had no answer. A prompt injection inside a document was ignored.
@@ -240,8 +243,8 @@ The other modules in the planned layout don't exist yet. Create each one when it
 - Clerk tokens from the browser carry the right origin (`azp`), and the API accepts them.
 
 **Not done or not tested:**
-- There are no automated browser tests in the repo. The checks above were one-off scripts.
-- A second real user. Only the super admin account has ever signed in.
+- The browser test job on GitHub. It runs on demand and needs the secrets `CLERK_SECRET_KEY` and `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`.
+- A second real person. All three roles were tested with temporary Clerk users (2026-12-15).
 - **The judge has not been compared with a person.** The user chose not to grade by hand and asked Claude to do it (2026-12-14). Claude had already seen the run's scores, so this was not a blind check.
   - It agreed with the judge on 40 of 42 for correctness and 42 of 42 for faithfulness. That says little: 38 answers were plainly correct and none was unfaithful, so a judge that always approved would score 90% and 100%.
   - Claude found 4 partial answers and the judge caught 2. It missed `amb-grace-period` and `node-eviction-rate`, which leave out what a number refers to. With Claude's grades, correctness is 0.95 instead of 0.98.
@@ -250,7 +253,7 @@ The other modules in the planned layout don't exist yet. Create each one when it
 - **The GitHub workflow has not been seen passing on GitHub.** Its first run failed at `pytest`: a test needed Clerk keys, which the tests were silently reading from the local `.env`. `tests/conftest.py` now hides real keys from all tests. The `test` job's steps then passed in a Linux (arm64) container from a clean copy. The full eval job needs a `GEMINI_API_KEY` repository secret.
 - The upload progress of a large file on a slow connection: the page shows that it's uploading, but no percentage.
 - **Some Gemini quotas are still unknown.** Seen so far on the free tier: `gemini-3.6-flash` 20 requests a day; `gemini-3.1-flash-lite` 15 requests a minute; `gemini-embedding-001` 30,000 tokens a minute. Daily limits for the models in use were not reached. A full eval makes up to 50 answer and 42 judge calls.
-- Very large documents, many documents at once, and search quality on a real corpus.
+- Search quality on the user's own documents, and several very large PDFs at once.
 - The image has only been built and run on Apple silicon. The lock file selects CPU-only PyTorch for x86 Linux, but that is untested.
 
 **Decisions made while building:**
@@ -303,7 +306,19 @@ The other modules in the planned layout don't exist yet. Create each one when it
   - Full run `86aa2beb`: correctness 0.98, wrong refusals 0. It is now the committed baseline.
 - **One eval run is one sample.** The model's answers vary between tries, and the cache then freezes them. Repeat a question several times before blaming or crediting a prompt change.
 
+- **Heavy use (2026-12-15).** Measured with `run_load.py` on a separate copy of the stack:
+  - 20 uploads at once were ready in 2 s. 100 questions from 20 people took at most 1.7 s each, with a model that takes 1.5 s.
+  - A 500-page PDF: 5 minutes to read, 17 in total under the free tier's embedding limit. Small files uploaded meanwhile were ready in 5 s, and questions were not slowed. Worker memory peaked at 2.1 GB.
+  - It found four problems, all fixed:
+    - Embedding requests of 100 chunks exceeded the free tier's 30,000 tokens a minute, so documents over about 40 pages could never finish (confirmed with real Gemini). Requests are now limited by size (`EMBED_BATCH_CHARS`).
+    - Google sometimes suggests waits of milliseconds, which used up all retries in under 40 s. Waits now grow.
+    - One large file blocked all others. The worker now runs 4 jobs at once, and PDFs are read 10 pages at a time, taking turns. The extracted text is kept in `parsed.json`, so a retry doesn't read the file again.
+    - The vector index missed the best passage for 10 of 72 questions on the test data with pgvector's default `hnsw.ef_search` of 40. It is now 200, which adds about 3 ms. The Kubernetes evals never showed this: at 423 chunks the index was exact.
+
 **Watch out for:**
+- **Raise `PARSER` in `parsing.py`** when the same file would give different text. Otherwise a retry may reuse the old text.
+- If a job fails during embedding, its finished embeddings are lost and it starts that part again.
+- **Browser tests share one database** (`raglab_test_e2e`). Two runs at the same time break each other, even from different folders.
 - **Changing search settings, the corpus, or the questions needs three committed files to stay in step**: run the baseline, then `./rag-eval set-baseline` and `./rag-eval cache-export`. CI fails with an explanation otherwise.
 - **Raise `PROMPT_VERSION`, `JUDGE_VERSION`, or `CHUNKER` when editing what they describe.** Runs and indexes are matched by these names. The harness can't notice a forgotten one.
 - **Docling has two silent failures**, both handled in `parsing.py` and tested: it drops the text of tables it takes for pictures (needs `traverse_pictures=True`), and its page breaks skip blank pages, which shifts later page numbers (so pages are exported one at a time). Run `pytest -m pdf` after upgrading it.

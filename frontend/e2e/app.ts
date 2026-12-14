@@ -36,6 +36,14 @@ export async function ask(page: Page, question: string) {
   return page.getByRole("article").filter({ hasText: question });
 }
 
+export async function deleteDocument(page: Page, title: string) {
+  await page.getByRole("button", { name: `Delete ${title}` }).click();
+  await page.getByRole("button", { name: "Delete document" }).click();
+  // While the dialog is open, everything behind it counts as hidden.
+  await expect(page.getByRole("alertdialog")).toBeHidden();
+  await expect(row(page, title)).toBeHidden();
+}
+
 /** Calls the API the way the page does: from the browser, with the user's own token. */
 export async function callApi(page: Page, method: string, path: string, body?: object) {
   await page.waitForFunction(() => window.Clerk?.session);

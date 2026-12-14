@@ -1,5 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { addDocuments, documentsLoaded, expectNoSidewaysScroll, row, upload } from "./app";
+import {
+  addDocuments,
+  deleteDocument,
+  documentsLoaded,
+  expectNoSidewaysScroll,
+  row,
+  upload,
+} from "./app";
 import { signedIn } from "./users";
 
 test.describe.configure({ mode: "serial" });
@@ -56,9 +63,7 @@ test("deleting asks first", async ({ page }) => {
   await page.getByRole("button", { name: "Delete dropped" }).click();
   await page.getByRole("button", { name: "Keep document" }).click();
   await expect(row(page, "dropped")).toBeVisible();
-  await page.getByRole("button", { name: "Delete dropped" }).click();
-  await page.getByRole("button", { name: "Delete document" }).click();
-  await expect(row(page, "dropped")).toBeHidden();
+  await deleteDocument(page, "dropped");
   await page.reload();
   await expect(row(page, "operations")).toBeVisible();
   await expect(row(page, "dropped")).toBeHidden();
