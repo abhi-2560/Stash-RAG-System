@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-14
 
-**Status: all five v1 steps are built and checked: foundation, auth and tenancy, ingestion and `/query`, evals, and the frontend.** What remains is for the user: grading a sheet of eval answers, and choosing what comes next (section 5). Commands are in `README.md`.
+**Status: all five v1 steps are built and checked: foundation, auth and tenancy, ingestion and `/query`, evals, and the frontend.** What remains is for the user to choose what comes next (section 5). Commands are in `README.md`.
 
 **Standing rules from the user:**
 - **Never commit or push, and don't offer to.** The user makes all commits.
@@ -202,7 +202,8 @@ rag-lab/                 # contents go in this root directory
 | `evals/baselines/kubernetes-v1.json` | Scores the CI gate compares against |
 | `evals/cache/kubernetes-v1.jsonl.gz` | Embeddings, so CI needs no API key |
 | `evals/judge/constructed-v1.jsonl` | 20 answers with known grades, for checking the judge |
-| `evals/labels/baseline-74edac40.csv` | 42 answers for the user to grade |
+| `evals/labels/baseline-74edac40.csv` | 42 answers to grade, still blank |
+| `evals/labels/baseline-74edac40.graded-by-claude.csv` | The same answers graded by an AI (Claude), with notes. **Not human labels** |
 | `.github/workflows/ci.yml` | Tests and the retrieval gate on every PR; full eval on demand |
 | `backend/app/worker.py` | Procrastinate app; restarts jobs of dead workers, removes old jobs |
 | `backend/app/seed.py` | Default tenant and super admin |
@@ -212,7 +213,7 @@ rag-lab/                 # contents go in this root directory
 | `frontend/src/lib/` | API client, queries, citation markers, formatting, and their tests |
 | `frontend/openapi.json`, `src/lib/api-schema.ts` | Generated. Run `pnpm gen:api` after changing the API |
 | `frontend/Dockerfile` | Standalone Next.js server |
-| `backend/tests/` | 191 tests. Four convert real PDFs and run only with `pytest -m pdf` |
+| `backend/tests/` | 197 tests. Four convert real PDFs and run only with `pytest -m pdf` |
 
 The other modules in the planned layout don't exist yet. Create each one when its step needs it.
 
@@ -226,13 +227,13 @@ The other modules in the planned layout don't exist yet. Create each one when it
 - The worker ran a real job. After a database outage it exits, Docker restarts it, and jobs run again.
 - Data survives recreating the database container.
 - The seed script creates the default tenant and super admin and can be repeated. Both exist in the local database (super admin: `user_3NPxzZOr7AbXfwGt0NrD6hpsRJV`).
-- All 191 backend and 12 frontend tests pass, including upgrade, full downgrade, and a check that fails if models and migrations drift apart.
+- All 197 backend and 12 frontend tests pass, including upgrade, full downgrade, and a check that fails if models and migrations drift apart.
 
 - With a real Clerk session: the first sign-in creates an ordinary user with no access, the seed script promotes them, and the super admin can then list tenants and open one (with an audit entry). Missing, tampered, and expired tokens get a 401.
 - With real Gemini: PDF, DOCX, HTML, and Markdown files were uploaded, processed, and questioned. Answers cite the right document and page, took 1.1 to 1.8 seconds (12 questions), and were refused when the documents had no answer. A prompt injection inside a document was ignored.
 - A 15-page PDF takes about 25 seconds to process. A job whose worker was killed partway restarted by itself and finished in under 90 seconds.
 
-- **Eval baseline** (run `74edac40`, prompt v2, 50 questions): recall@5 0.96, MRR 0.85, faithfulness 1.00, correctness 0.98, citation accuracy 1.00, correct refusal 1.00, wrong refusal 0. Median answer time 1.3 s, p95 8.6 s (target: 5 s).
+- **Eval baseline** (run `86aa2beb`, prompt v4, 50 questions): recall@5 0.96, MRR 0.85, faithfulness 0.99, correctness 0.98, citation accuracy 0.98, correct refusal 1.00, wrong refusal 0. Median answer time 3.1 s, p95 8.9 s (target: 5 s). The time varies with Gemini's load: an earlier run had a median of 1.3 s.
 - The CI steps were simulated on a clean copy with no `.env`, no API key, and an empty database. The gate passed, then failed when search was broken on purpose.
 
 - **The frontend, in a real browser** (headless Chrome, real Clerk sign-in, real Gemini): sign-in redirect, upload with rejected files, live status, questions with citations, refusals, deleting, adding and removing a member, and signing out. Also checked at phone size and in dark mode. What other roles see, and API errors, were checked with faked API responses.
@@ -241,7 +242,11 @@ The other modules in the planned layout don't exist yet. Create each one when it
 **Not done or not tested:**
 - There are no automated browser tests in the repo. The checks above were one-off scripts.
 - A second real user. Only the super admin account has ever signed in.
-- **The judge has not been compared with a person.** On 20 constructed answers with known grades it agreed on 100% for faithfulness and 85% for correctness. Its correctness mistakes were all one step too lenient or too strict, around "partial".
+- **The judge has not been compared with a person.** The user chose not to grade by hand and asked Claude to do it (2026-12-14). Claude had already seen the run's scores, so this was not a blind check.
+  - It agreed with the judge on 40 of 42 for correctness and 42 of 42 for faithfulness. That says little: 38 answers were plainly correct and none was unfaithful, so a judge that always approved would score 90% and 100%.
+  - Claude found 4 partial answers and the judge caught 2. It missed `amb-grace-period` and `node-eviction-rate`, which leave out what a number refers to. With Claude's grades, correctness is 0.95 instead of 0.98.
+  - The judge also passed an incomplete citation in `oom-order`: the last claim is in S6, but the answer cites only S1.
+  - The better evidence is the 20 constructed answers, which include bad ones: 100% for faithfulness and 85% for correctness. Treat correctness as slightly generous.
 - **The GitHub workflow has not been seen passing on GitHub.** Its first run failed at `pytest`: a test needed Clerk keys, which the tests were silently reading from the local `.env`. `tests/conftest.py` now hides real keys from all tests. The `test` job's steps then passed in a Linux (arm64) container from a clean copy. The full eval job needs a `GEMINI_API_KEY` repository secret.
 - The upload progress of a large file on a slow connection: the page shows that it's uploading, but no percentage.
 - **Some Gemini quotas are still unknown.** Seen so far on the free tier: `gemini-3.6-flash` 20 requests a day; `gemini-3.1-flash-lite` 15 requests a minute; `gemini-embedding-001` 30,000 tokens a minute. Daily limits for the models in use were not reached. A full eval makes up to 50 answer and 42 judge calls.
@@ -289,6 +294,15 @@ The other modules in the planned layout don't exist yet. Create each one when it
   - Next.js 16 differs from older versions (`proxy.ts`, Cache Components). Read `frontend/AGENTS.md` first.
   - `/admin/users` now includes `tenantCount`, which the admin page uses to show who is waiting for access.
 
+- **Prompt v3 (2026-12-15)** added one rule: say what each number applies to and counts.
+  - Repeating questions six times per prompt: "What is the default grace period?" was answered clearly 6 of 6 times (v2: 2), and the pod eviction rate named its unit 3 of 6 times (v2: 0). Seven questions outside the dataset showed little difference.
+  - Its full run (`b794ad55`) scored 0.95 for correctness against 0.98 for v2. The drop is one answer thrown away for lacking a citation, which is random: 3 of 102 answers with v3, 2 of 102 with v2.
+- **Retry for forgotten citations (prompt v4, 2026-12-15).** In 2 to 3% of answers the model forgot its citation marker, and a correct answer was shown as "I couldn't find an answer". `generate_answer()` now asks once more, with a reminder that also allows it to refuse.
+  - The second request, sent on its own, came back uncited 1 time in 66. Both failing should be rare, roughly 1 in 2,700 answers if the two are independent, though 66 tries is a small sample.
+  - It did not talk the model into answering: all 16 tries on unanswerable questions were refused.
+  - Full run `86aa2beb`: correctness 0.98, wrong refusals 0. It is now the committed baseline.
+- **One eval run is one sample.** The model's answers vary between tries, and the cache then freezes them. Repeat a question several times before blaming or crediting a prompt change.
+
 **Watch out for:**
 - **Changing search settings, the corpus, or the questions needs three committed files to stay in step**: run the baseline, then `./rag-eval set-baseline` and `./rag-eval cache-export`. CI fails with an explanation otherwise.
 - **Raise `PROMPT_VERSION`, `JUDGE_VERSION`, or `CHUNKER` when editing what they describe.** Runs and indexes are matched by these names. The harness can't notice a forgotten one.
@@ -313,9 +327,7 @@ The other modules in the planned layout don't exist yet. Create each one when it
 
 3. **Ingestion and `/query`: done.**
 
-4. **Evals: done, except the human check.** The user should:
-   - Grade `evals/labels/baseline-74edac40.csv` (last two columns; about an hour). Then run `./rag-eval labels-score 74edac40 evals/labels/baseline-74edac40.csv`. Aim for at least 85% agreement.
-   - Skim the questions in `evals/datasets/kubernetes-v1.jsonl`.
+4. **Evals: done.** If a person ever grades even 15 rows of the blank sheet, score it with `./rag-eval labels-score 74edac40 <file>`.
 
 5. **Frontend: done.**
 

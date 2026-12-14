@@ -78,6 +78,7 @@ class FakeLLM:
 
     def __init__(self) -> None:
         self.reply: dict = {"answerable": True, "answer": "Yes [S1]"}
+        self.next_replies: list[dict] = []  # used up first
         self.error: Exception | None = None
         self.prompts: list[str] = []
         self.embedded: list[str] = []
@@ -103,7 +104,8 @@ class FakeLLM:
         if self.error:
             raise self.error
         self.prompts.append(prompt)
-        return Generation(data=self.reply, tokens_in=100, tokens_out=10)
+        reply = self.next_replies.pop(0) if self.next_replies else self.reply
+        return Generation(data=reply, tokens_in=100, tokens_out=10, seconds=1)
 
 
 @pytest.fixture

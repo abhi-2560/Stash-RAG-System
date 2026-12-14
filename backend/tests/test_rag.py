@@ -17,7 +17,7 @@ from app.main import app
 from app.providers.llm import LLMError, LLMQuotaExhausted, LLMUnavailable
 from app.providers.storage import LocalStorage, get_storage
 from app.providers.vector_store import PgVectorStore
-from app.rag.prompt import extract_citations
+from app.rag.prompt import CITE_REMINDER, extract_citations
 from app.rag.service import NO_ANSWER
 
 BACKUPS = b"# Backups\n\nBackups run every night at two and are kept for 35 days."
@@ -274,6 +274,36 @@ def test_unsupported_answers_are_refused(client, llm, world, add, reply) -> None
     llm.reply = reply
     body = ask(client).json()
     assert (body["answer"], body["answered"], body["citations"]) == (NO_ANSWER, False, [])
+
+
+UNCITED = {"answerable": True, "answer": "35 days."}
+CITED = {"answerable": True, "answer": "35 days [S1]."}
+REFUSED = {"answerable": False, "answer": ""}
+
+
+@pytest.mark.parametrize(
+    ("replies", "answer"),
+    [
+        ([CITED], "35 days [S1]."),
+        ([REFUSED], NO_ANSWER),
+        ([{"answerable": True, "answer": ""}], NO_ANSWER),
+        ([UNCITED, CITED], "35 days [S1]."),
+        ([UNCITED, REFUSED], NO_ANSWER),  # it had no source after all
+        ([UNCITED, UNCITED], NO_ANSWER),  # never a third try
+    ],
+)
+def test_uncited_answer_gets_one_second_chance(
+    client, session, llm, world, add, replies, answer
+) -> None:
+    add()
+    llm.next_replies = [*replies]
+    llm.reply = {"answerable": True, "answer": "asked too often [S1]"}
+    body = ask(client).json()
+    assert body["answer"] == answer
+    assert len(llm.prompts) == len(replies)
+    assert [CITE_REMINDER in prompt for prompt in llm.prompts] == [False, True][: len(replies)]
+    # Both tries count towards what the question cost.
+    assert session.get(Query, UUID(body["id"])).tokens_in == 100 * len(replies)
 
 
 def test_no_documents_means_no_model_call(client, llm, world) -> None:
