@@ -33,7 +33,8 @@ export async function ask(page: Page, question: string) {
   await page.waitForFunction(() => window.Clerk?.session); // the page reacts from here on
   await page.getByLabel("Your question").fill(question);
   await page.getByLabel("Your question").press("Enter");
-  return page.getByRole("article").filter({ hasText: question });
+  // Earlier questions are listed too, and may be the same. The new one comes last.
+  return page.getByRole("article").filter({ hasText: question }).last();
 }
 
 export async function deleteDocument(page: Page, title: string) {
@@ -43,6 +44,9 @@ export async function deleteDocument(page: Page, title: string) {
   await expect(page.getByRole("alertdialog")).toBeHidden();
   await expect(row(page, title)).toBeHidden();
 }
+
+/** The box for confirming or choosing something. */
+export const dialog = (page: Page) => page.getByRole("alertdialog");
 
 /** Calls the API the way the page does: from the browser, with the user's own token. */
 export async function callApi(page: Page, method: string, path: string, body?: object) {
@@ -65,8 +69,9 @@ export async function callApi(page: Page, method: string, path: string, body?: o
 }
 
 export async function expectNoSidewaysScroll(page: Page) {
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
+  // The page itself never scrolls; the area around <main> does.
+  const overflow = await page
+    .getByRole("main")
+    .evaluate(({ parentElement: area }) => area!.scrollWidth - area!.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 }

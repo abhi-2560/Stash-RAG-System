@@ -42,10 +42,54 @@ export function citationMarkers(citations: Citation[]) {
   return () => (tree: Root) => visit(tree);
 }
 
-/** Passages are Markdown source. Drop heading marks and blank lines, which only take space. */
+const TABLE_ROW = /^\s*\|.*\|\s*$/;
+const TABLE_DIVIDER = /^\s*\|(\s*:?-+:?\s*\|)+\s*$/;
+
+/** A few lines of a passage as plain text. Passages are Markdown source. */
 export function plainPassage(text: string): string {
   return text
+    .split("\n")
+    .filter((line) => !TABLE_DIVIDER.test(line))
+    .map((line) =>
+      TABLE_ROW.test(line)
+        ? line
+            .trim()
+            .slice(1, -1)
+            .split("|")
+            .map((cell) => cell.trim())
+            .filter(Boolean)
+            .join(" · ")
+        : line,
+    )
+    .join("\n")
     .replace(/^#{1,6} +/gm, "")
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
+    .replace(/(?<!\w)\*\*(?=\S)(.+?)\*\*/g, "$1")
+    .replace(/(?<![\w*])\*(?=\S)([^*\n]+)\*(?![\w*])/g, "$1")
+    .replace(/`([^`\n]+)`/g, "$1")
     .replace(/\n\s*\n/g, "\n")
     .trim();
+}
+
+/**
+ * A passage is cut out of a document, so a table may have lost its first rows. Without a
+ * header, Markdown shows it as lines of pipes, so this gives it an empty one.
+ */
+export function repairTables(text: string): string {
+  const result: string[] = [];
+  let inTable = false;
+  let inCode = false;
+  const lines = text.split("\n");
+  lines.forEach((line, index) => {
+    if (/^\s*(```|~~~)/.test(line)) inCode = !inCode;
+    const isRow = !inCode && TABLE_ROW.test(line);
+    if (isRow && !inTable && !TABLE_DIVIDER.test(lines[index + 1] ?? "")) {
+      const columns = line.trim().split(/(?<!\\)\|/).length - 2;
+      result.push("", `|${" |".repeat(columns)}`);
+      if (!TABLE_DIVIDER.test(line)) result.push(`|${"---|".repeat(columns)}`);
+    }
+    inTable = isRow;
+    result.push(line);
+  });
+  return result.join("\n");
 }

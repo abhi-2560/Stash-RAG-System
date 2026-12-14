@@ -13,6 +13,11 @@ from pydantic import Field
 from app.api.schemas import ApiModel
 from app.auth.dependencies import DbSession, SuperAdmin, get_super_admin
 from app.db.models import Tenant
+from app.documents import indexes
+from app.documents import service as documents
+from app.evals.dataset import holds_evals
+from app.providers.storage import Storage, get_storage
+from app.rag import service as rag
 from app.tenants import service as tenants
 
 # The router-level check also covers any route added later without a SuperAdmin argument.
@@ -23,6 +28,10 @@ Role = Literal["org_admin", "user"]
 
 class TenantIn(ApiModel):
     slug: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=63)
+    name: str = Field(min_length=1, max_length=200)
+
+
+class TenantNameIn(ApiModel):
     name: str = Field(min_length=1, max_length=200)
 
 
@@ -52,7 +61,7 @@ class MemberOut(ApiModel):
 def tenant_from_path(tenant_slug: str, session: DbSession) -> Tenant:
     tenant = tenants.get_tenant(session, tenant_slug)
     if tenant is None:
-        raise HTTPException(404, "tenant not found")
+        raise HTTPException(404, "This organization doesn't exist.")
     return tenant
 
 
@@ -79,12 +88,56 @@ def list_tenants(session: DbSession) -> list[TenantOut]:
 def create_tenant(body: TenantIn, admin: SuperAdmin, session: DbSession) -> TenantOut:
     tenant = tenants.create_tenant(session, slug=body.slug, name=body.name)
     if tenant is None:
-        raise HTTPException(409, "slug is already taken")
+        raise HTTPException(409, "That address is already taken. Choose another.")
     tenants.record_audit(
         session, actor_user_id=admin.id, tenant_id=tenant.id, action="tenant:create"
     )
     session.commit()
     return TenantOut.model_validate(tenant)
+
+
+@router.patch("/tenants/{tenant_slug}")
+def rename_tenant(
+    body: TenantNameIn, tenant: TenantFromPath, admin: SuperAdmin, session: DbSession
+) -> TenantOut:
+    """The slug stays, so links keep working."""
+    tenants.record_audit(
+        session,
+        actor_user_id=admin.id,
+        tenant_id=tenant.id,
+        action="tenant:rename",
+        target=f"{tenant.name} -> {body.name}",
+    )
+    tenant.name = body.name
+    session.commit()
+    return TenantOut.model_validate(tenant)
+
+
+@router.delete("/tenants/{tenant_slug}", status_code=204)
+def delete_tenant(
+    tenant: TenantFromPath,
+    admin: SuperAdmin,
+    session: DbSession,
+    storage: Annotated[Storage, Depends(get_storage)],
+) -> None:
+    """Delete the tenant with its documents, questions, and memberships. Its members keep
+    their accounts."""
+    if holds_evals(session, tenant.id):
+        raise HTTPException(409, "This organization holds the eval data and can't be deleted.")
+    tenant_id = tenant.id
+    tenants.record_audit(
+        session,
+        actor_user_id=admin.id,
+        tenant_id=None,
+        action="tenant:delete",
+        target=f"{tenant.slug} ({tenant.name})",
+    )
+    rag.delete_tenant_queries(session, tenant_id)
+    documents.delete_tenant_documents(session, tenant_id)
+    indexes.delete_index_versions(session, tenant_id)
+    tenants.delete_tenant(session, tenant)
+    session.commit()
+    documents.delete_tenant_files(storage, tenant_id)
 
 
 @router.get("/tenants/{tenant_slug}/members")
@@ -101,7 +154,7 @@ def set_member(
 ) -> MemberOut:
     user = tenants.get_user(session, user_id)
     if user is None:
-        raise HTTPException(404, "user not found")
+        raise HTTPException(404, "This person doesn't exist.")
     tenants.set_member(session, tenant_id=tenant.id, user_id=user.id, role=body.role)
     tenants.record_audit(
         session,
@@ -119,7 +172,7 @@ def remove_member(
     user_id: UUID, tenant: TenantFromPath, admin: SuperAdmin, session: DbSession
 ) -> None:
     if not tenants.remove_member(session, tenant_id=tenant.id, user_id=user_id):
-        raise HTTPException(404, "not a member")
+        raise HTTPException(404, "This person isn't a member.")
     tenants.record_audit(
         session,
         actor_user_id=admin.id,

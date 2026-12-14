@@ -1,9 +1,10 @@
 import logging
+from datetime import datetime
 from functools import lru_cache
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field, StringConstraints
 
 from app.api.schemas import ApiModel
@@ -50,10 +51,47 @@ class QueryOut(ApiModel):
     latency_ms: int
 
 
+class PastQueryOut(QueryOut):
+    question: str
+    created_at: datetime
+
+
+CanAsk = Annotated[TenantContext, Depends(require_tenant("query:run"))]
+
+
+@router.get("/queries")
+def list_queries(
+    tenant: CanAsk,
+    session: DbSession,
+    before: UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 10,
+) -> list[PastQueryOut]:
+    """Your own questions in this tenant, newest first. Nobody else's, even for a super
+    admin. For older ones, pass the ID of the last one as `before`."""
+    rows = rag.list_queries(
+        session, tenant_id=tenant.tenant_id, user_id=tenant.user_id, limit=limit, before=before
+    )
+    return [
+        PastQueryOut(
+            id=row.id,
+            question=row.question,
+            answer=row.answer or "",
+            answered=bool(row.citations),
+            citations=[
+                CitationOut(**{name: c[name] for name in CitationOut.model_fields})
+                for c in row.citations
+            ],
+            latency_ms=row.latency_ms or 0,
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]
+
+
 @router.post("/query")
 def ask(
     body: QueryIn,
-    tenant: Annotated[TenantContext, Depends(require_tenant("query:run"))],
+    tenant: CanAsk,
     session: DbSession,
     llm: Annotated[LLMClient, Depends(get_llm)],
     model: Annotated[str, Depends(get_answer_model)],

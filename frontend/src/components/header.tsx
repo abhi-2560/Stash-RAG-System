@@ -25,6 +25,10 @@ export function Header() {
     if (slug) lastTenant.set(slug);
   }, [slug]);
 
+  // Someone may follow a link to an organization they don't belong to.
+  const hasAccess =
+    !me.data || me.data.isSuperAdmin || me.data.memberships.some((m) => m.tenantSlug === slug);
+
   return (
     <header className="bg-card flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-2">
       <Link href="/" className="font-semibold tracking-tight">
@@ -32,13 +36,13 @@ export function Header() {
       </Link>
       {me.data && (
         <TenantMenu
-          current={slug}
+          current={hasAccess ? slug : undefined}
           isSuperAdmin={me.data.isSuperAdmin}
           memberships={me.data.memberships.map((m) => ({ slug: m.tenantSlug, name: m.tenantName }))}
         />
       )}
       <nav className="order-last flex w-full gap-1 sm:order-none sm:w-auto" aria-label="Main">
-        {slug && (
+        {slug && hasAccess && (
           <>
             <NavLink href={`/t/${slug}/chat`}>Ask</NavLink>
             <NavLink href={`/t/${slug}/documents`}>Documents</NavLink>

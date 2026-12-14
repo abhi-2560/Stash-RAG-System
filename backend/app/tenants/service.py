@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -60,6 +60,15 @@ def create_tenant(
         .returning(Tenant.id)
     )
     return session.get(Tenant, tenant_id) if tenant_id else None
+
+
+def delete_tenant(session: Session, tenant: Tenant) -> None:
+    """Everything else that belongs to the tenant must be gone already. Audit entries stay,
+    without their link to it."""
+    session.execute(delete(Membership).where(Membership.tenant_id == tenant.id))
+    session.execute(update(AuditLog).where(AuditLog.tenant_id == tenant.id).values(tenant_id=None))
+    session.delete(tenant)
+    session.flush()
 
 
 def get_role(session: Session, *, tenant_id: UUID, user_id: UUID) -> str | None:

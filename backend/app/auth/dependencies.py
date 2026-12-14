@@ -65,7 +65,7 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 
 def get_super_admin(user: CurrentUser) -> User:
     if not user.is_super_admin:
-        raise HTTPException(403, "super admin only")
+        raise HTTPException(403, "Only the super admin can do this.")
     return user
 
 
@@ -92,7 +92,7 @@ def require_tenant(permission: Permission) -> Callable[..., TenantContext]:
 
         if user.is_super_admin and permission in SUPER_ADMIN_PERMISSIONS:
             if tenant is None:
-                raise HTTPException(404, "tenant not found")
+                raise HTTPException(404, "This organization doesn't exist.")
             # Committed now, so access is recorded even if the request fails later.
             tenants.record_audit(
                 session,
@@ -105,6 +105,6 @@ def require_tenant(permission: Permission) -> Callable[..., TenantContext]:
             return TenantContext(tenant_id=tenant.id, user_id=user.id)
 
         # Same answer whether or not the tenant exists, so slugs can't be guessed.
-        raise HTTPException(403, "no access to this tenant")
+        raise HTTPException(403, "You don't have access to this organization.")
 
     return dependency

@@ -109,7 +109,7 @@
           "documents"
         ],
         "summary": "Upload Document",
-        "description": "Accept a file and process it in the background. Poll the document until its status\nis \"ready\" or \"failed\". Uploading a failed file again retries it.",
+        "description": "Accept a file and process it in the background. Poll the document until its status\nis \"ready\" or \"failed\". Uploading a failed file again retries it.\n\nIf a different file with the same name exists, the answer is a 409 whose detail has the\ncode \"name_taken\". Upload again with sameName \"replace\" or \"keep\" to decide.",
         "operationId": "upload_document_tenants__tenant_slug__documents_post",
         "security": [
           {
@@ -252,6 +252,199 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tenants/{tenant_slug}/documents/{document_id}/file": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "Download Document",
+        "description": "The file as it was uploaded. Anyone may have written it, so browsers are told to save\nit, not to run it.",
+        "operationId": "download_document_tenants__tenant_slug__documents__document_id__file_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tenants/{tenant_slug}/documents/{document_id}/retry": {
+      "post": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "Retry Document",
+        "description": "Process a failed document again, without uploading it again.",
+        "operationId": "retry_document_tenants__tenant_slug__documents__document_id__retry_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Document Id"
+            }
+          },
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tenants/{tenant_slug}/queries": {
+      "get": {
+        "tags": [
+          "query"
+        ],
+        "summary": "List Queries",
+        "description": "Your own questions in this tenant, newest first. Nobody else's, even for a super\nadmin. For older ones, pass the ID of the last one as `before`.",
+        "operationId": "list_queries_tenants__tenant_slug__queries_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 10,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PastQueryOut"
+                  },
+                  "title": "Response List Queries Tenants  Tenant Slug  Queries Get"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -427,6 +620,103 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/admin/tenants/{tenant_slug}": {
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Rename Tenant",
+        "description": "The slug stays, so links keep working.",
+        "operationId": "rename_tenant_admin_tenants__tenant_slug__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantNameIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete Tenant",
+        "description": "Delete the tenant with its documents, questions, and memberships. Its members keep\ntheir accounts.",
+        "operationId": "delete_tenant_admin_tenants__tenant_slug__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/admin/tenants/{tenant_slug}/members": {
@@ -605,6 +895,16 @@
             "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
+          },
+          "sameName": {
+            "type": "string",
+            "enum": [
+              "reject",
+              "replace",
+              "keep"
+            ],
+            "title": "Samename",
+            "default": "reject"
           }
         },
         "type": "object",
@@ -689,6 +989,10 @@
             "type": "integer",
             "title": "Chunkcount"
           },
+          "replaceOlder": {
+            "type": "boolean",
+            "title": "Replaceolder"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -704,6 +1008,7 @@
           "status",
           "error",
           "chunkCount",
+          "replaceOlder",
           "createdAt"
         ],
         "title": "DocumentOut"
@@ -831,6 +1136,55 @@
         ],
         "title": "MembershipOut"
       },
+      "PastQueryOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "answer": {
+            "type": "string",
+            "title": "Answer"
+          },
+          "answered": {
+            "type": "boolean",
+            "title": "Answered"
+          },
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/CitationOut"
+            },
+            "type": "array",
+            "title": "Citations"
+          },
+          "latencyMs": {
+            "type": "integer",
+            "title": "Latencyms"
+          },
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "answer",
+          "answered",
+          "citations",
+          "latencyMs",
+          "question",
+          "createdAt"
+        ],
+        "title": "PastQueryOut"
+      },
       "QueryIn": {
         "properties": {
           "question": {
@@ -907,6 +1261,22 @@
           "name"
         ],
         "title": "TenantIn"
+      },
+      "TenantNameIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "TenantNameIn"
       },
       "TenantOut": {
         "properties": {

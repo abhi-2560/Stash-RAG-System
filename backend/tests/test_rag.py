@@ -406,3 +406,148 @@ def test_upload_for_unknown_document_id_is_404(client, world) -> None:
     url = f"/tenants/a/documents/{uuid4()}"
     assert client.get(url, headers=as_user("member_a")).status_code == 404
     assert get_storage in app.dependency_overrides  # tests never touch the real data folder
+
+
+# --- Retrying, opening, and replacing documents ---
+
+
+def document_url(document_id, action="", tenant="a") -> str:
+    return f"/tenants/{tenant}/documents/{document_id}{action}"
+
+
+def upload_as(client, choice, data=LUNCH, name="ops.md"):
+    return client.post(
+        "/tenants/a/documents",
+        files={"file": (name, data)},
+        data={"sameName": choice},
+        headers=as_user("member_a"),
+    )
+
+
+def backdate(session: Session, document_id) -> None:
+    """Tests run in one transaction, where now() stands still."""
+    session.execute(
+        text("UPDATE documents SET created_at = created_at - interval '1 hour' WHERE id = :id"),
+        {"id": document_id},
+    )
+    session.commit()
+
+
+def test_retry_uses_the_stored_file(client, session, llm, world, run_job) -> None:
+    document = session.get(Document, UUID(upload(client).json()["id"]))
+    llm.error = LLMQuotaExhausted("day")
+    run_job(jobs(session)[0])
+    assert document.status == "failed"
+    session.execute(text("DELETE FROM procrastinate_jobs"))
+    session.commit()
+
+    llm.error = None
+    response = client.post(document_url(document.id, "/retry"), headers=as_user("member_a"))
+    body = response.json()
+    assert (response.status_code, body["status"], body["error"]) == (202, "pending", None)
+    run_job(jobs(session)[0])
+    assert document.status == "ready"
+
+    again = client.post(document_url(document.id, "/retry"), headers=as_user("member_a"))
+    assert again.status_code == 409
+    foreign = document_url(document.id, "/retry", tenant="b")
+    assert client.post(foreign, headers=as_user("member_b")).status_code == 404
+
+
+def test_opening_the_original_file(client, storage, world) -> None:
+    page = b"<script>alert(1)</script>Hello"
+    document_id = upload(client, page, "page.html").json()["id"]
+    response = client.get(document_url(document_id, "/file"), headers=as_user("member_a"))
+    assert (response.status_code, response.content) == (200, page)
+    assert response.headers["content-disposition"] == "attachment"  # never run as a page
+    assert response.headers["content-security-policy"] == "sandbox"
+
+    foreign = document_url(document_id, "/file", tenant="b")
+    assert client.get(foreign, headers=as_user("member_b")).status_code == 404
+    storage.delete_dir(str(world.a.id))
+    gone = client.get(document_url(document_id, "/file"), headers=as_user("member_a"))
+    assert (gone.status_code, "no longer stored" in gone.text) == (404, True)
+
+
+def test_same_name_is_a_question_for_the_user(client, session, world, add) -> None:
+    add()
+    response = upload(client, LUNCH)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "name_taken"
+    assert upload(client, LUNCH, "ops.html").status_code == 202  # another type
+    assert upload(client, LUNCH, tenant="b", user="member_b").status_code == 202
+    assert upload_as(client, "nonsense", b"# Other").status_code == 422
+
+
+def test_keeping_both(client, session, world, add, run_job) -> None:
+    first = add()
+    backdate(session, first)
+    second = upload_as(client, "keep").json()["id"]
+    run_job(jobs(session)[-1])
+    assert session.get(Document, first) and session.get(Document, UUID(second)).status == "ready"
+
+
+def test_replacing_keeps_the_old_version_until_the_new_one_is_ready(
+    client, session, storage, llm, world, add, run_job
+) -> None:
+    other = add(b"# Other\n\nSomething else.", "other.md")
+    old = add()
+    for document_id in (old, other):
+        backdate(session, document_id)
+    new = UUID(upload_as(client, "replace").json()["id"])
+
+    llm.error = LLMQuotaExhausted("day")
+    run_job(jobs(session)[-1])
+    assert session.get(Document, new).status == "failed"
+    assert session.get(Document, old).status == "ready"  # still answering
+
+    llm.error = None
+    run_job(jobs(session)[-1])
+    session.expire_all()
+    assert session.get(Document, old) is None
+    assert session.get(Document, other) is not None
+    assert session.scalars(select(Chunk.document_id).distinct()).all().count(old) == 0
+    assert not (storage._root / str(world.a.id) / "docs" / str(old)).exists()
+    assert (storage._root / str(world.a.id) / "docs" / str(new)).exists()
+
+
+def test_corrected_version_of_a_failed_file_replaces_it(
+    client, session, world, add, run_job
+) -> None:
+    failed = add(b"  \n ")
+    backdate(session, failed)
+    assert upload(client).status_code == 202  # no question asked
+    run_job(jobs(session)[-1])
+    session.expire_all()
+    assert session.get(Document, failed) is None
+
+
+# --- Earlier questions ---
+
+
+def test_history_is_your_own_and_comes_in_pages(client, session, world, add) -> None:
+    add()
+    asked = [ask(client, f"Question {n}?").json()["id"] for n in range(5)]
+    ask(client, "From a colleague?", user="admin_a")
+    for hours, query_id in enumerate(asked):
+        session.execute(
+            text("UPDATE queries SET created_at = now() + :h * interval '1 hour' WHERE id = :id"),
+            {"h": hours, "id": query_id},
+        )
+    session.commit()
+
+    def history(user="member_a", tenant="a", **params):
+        return client.get(f"/tenants/{tenant}/queries", params=params, headers=as_user(user))
+
+    first = history(limit=2).json()
+    assert [q["question"] for q in first] == ["Question 4?", "Question 3?"]
+    assert first[0]["citations"][0]["docTitle"] == "ops"
+    assert (first[0]["answered"], first[0]["answer"]) == (True, "Yes [S1]")
+    rest = history(limit=50, before=first[-1]["id"]).json()
+    assert [q["question"] for q in rest] == ["Question 2?", "Question 1?", "Question 0?"]
+
+    assert [q["question"] for q in history("admin_a").json()] == ["From a colleague?"]
+    assert history("admin_a", before=asked[0]).json() == []  # someone else's ID
+    assert history("owner").json() == []
+    assert history("member_b").status_code == 403
+    assert history(limit=0).status_code == 422

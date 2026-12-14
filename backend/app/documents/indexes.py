@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import IndexVersion
@@ -57,3 +57,13 @@ def create_index_version(
     session.flush()
     PgVectorStore(session).create_index(index.id)
     return index
+
+
+def delete_index_versions(session: Session, tenant_id: UUID) -> None:
+    """The tenant's chunks, queries, and eval runs must be gone already. Caller commits, soon:
+    dropping an index blocks everyone's searches until then."""
+    versions = session.scalars(
+        delete(IndexVersion).where(IndexVersion.tenant_id == tenant_id).returning(IndexVersion.id)
+    ).all()
+    for version in versions:
+        PgVectorStore(session).drop_index(version)

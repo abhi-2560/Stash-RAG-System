@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { expectNoSidewaysScroll } from "./app";
 import { API_URL } from "./environment";
 import { signedIn } from "./users";
 
@@ -35,6 +36,7 @@ async function longAnswer(page: Page) {
           },
         }),
   );
+  await page.route("**/queries?*", (route) => route.fulfill({ headers, json: [] }));
   await page.goto("/t/default/chat");
   await page.waitForFunction(() => window.Clerk?.session);
   await page.getByLabel("Your question").fill("How long are backups kept?");
@@ -78,6 +80,7 @@ for (const [device, viewport] of [
                 status: "ready",
                 error: null,
                 chunkCount: 1,
+                replaceOlder: false,
                 createdAt: new Date().toISOString(),
               },
             ],
@@ -115,9 +118,5 @@ for (const [device, viewport] of [
 test("an answer citing a long file name fits on a phone", async ({ page }) => {
   await page.setViewportSize(PHONE);
   await longAnswer(page);
-  // The page itself never scrolls; the area around <main> does.
-  const overflow = await page
-    .getByRole("main")
-    .evaluate(({ parentElement: area }) => area!.scrollWidth - area!.clientWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
+  await expectNoSidewaysScroll(page);
 });

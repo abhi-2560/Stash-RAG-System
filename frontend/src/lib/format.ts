@@ -47,3 +47,8 @@ export function uploadProblem(file: { name: string; size: number }): string | nu
     return `The file is larger than ${MAX_UPLOAD_MB} MB.`;
   return null;
 }
+
+/** count(2, "document") is "2 documents". */
+export function count(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}

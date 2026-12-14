@@ -15,6 +15,10 @@ export const metadata: Metadata = {
   description: "Answers from your documents, with sources you can check.",
 };
 
+// Clerk draws borders at about a tenth of colorBorder's strength, which is hard to see. Its own
+// rule includes [data-variant], so this must be more specific.
+const visibleBorder = { "&&[data-variant]": { border: "1px solid var(--input)" } };
+
 // Clerk's own screens use the app's colors, in light and dark mode.
 const appearance = {
   variables: {
@@ -31,6 +35,11 @@ const appearance = {
     colorDanger: "var(--destructive)",
     fontFamily: "var(--font-instrument)",
     borderRadius: "var(--radius)",
+  },
+  elements: {
+    formFieldInput: visibleBorder,
+    otpCodeFieldInput: visibleBorder,
+    socialButtonsBlockButton: visibleBorder,
   },
 };
 

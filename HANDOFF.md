@@ -1,6 +1,6 @@
 # HANDOFF: rag-lab (RAG system with evals and harness)
 
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
 **Status: all five v1 steps are built and checked: foundation, auth and tenancy, ingestion and `/query`, evals, and the frontend.** What remains is for the user to choose what comes next (section 5). Commands are in `README.md`.
 
@@ -180,6 +180,7 @@ rag-lab/                 # contents go in this root directory
 | `backend/alembic.ini`, `migrations/env.py`, `migrations/script.py.mako` | Alembic setup |
 | `backend/migrations/versions/0001_initial_schema.py` | All 13 app tables |
 | `backend/migrations/versions/0002_procrastinate.py` | Job queue schema, from the SQL copy below |
+| `backend/migrations/versions/0003_replace_documents.py` | `documents.replace_older` |
 | `backend/migrations/sql/procrastinate_3.12.0.sql` | Unmodified copy from the Procrastinate package |
 | `backend/app/config.py` | `Settings` (all processes), `ClerkSettings` (API), `GeminiSettings` (API and worker) |
 | `backend/app/db/models.py`, `session.py` | SQLAlchemy models, engine, `get_session` dependency |
@@ -213,10 +214,10 @@ rag-lab/                 # contents go in this root directory
 | `frontend/src/lib/` | API client, queries, citation markers, formatting, and their tests |
 | `frontend/openapi.json`, `src/lib/api-schema.ts` | Generated. Run `pnpm gen:api` after changing the API |
 | `frontend/Dockerfile` | Standalone Next.js server |
-| `backend/tests/` | 202 tests. Five convert real PDFs and run only with `pytest -m pdf` |
+| `backend/tests/` | 212 tests. Five convert real PDFs and run only with `pytest -m pdf` |
 | `backend/tests/fake_gemini.py` | Stands in for Gemini in browser and load tests, including its embedding limit |
 | `backend/tests/run_load.py` | Heavy-use test, run by hand: 500-page PDF, many uploads and questions at once |
-| `frontend/e2e/`, `frontend/playwright.config.ts` | 35 browser test steps (`pnpm test:e2e`), with real Clerk and a fake Gemini. See its README |
+| `frontend/e2e/`, `frontend/playwright.config.ts` | 47 browser test steps (`pnpm test:e2e`), with real Clerk and a fake Gemini. See its README |
 
 The other modules in the planned layout don't exist yet. Create each one when its step needs it.
 
@@ -230,7 +231,7 @@ The other modules in the planned layout don't exist yet. Create each one when it
 - The worker ran a real job. After a database outage it exits, Docker restarts it, and jobs run again.
 - Data survives recreating the database container.
 - The seed script creates the default tenant and super admin and can be repeated. Both exist in the local database (super admin: `user_3NPxzZOr7AbXfwGt0NrD6hpsRJV`).
-- All 202 backend and 12 frontend tests, and all 35 browser test steps, pass, including upgrade, full downgrade, and a check that fails if models and migrations drift apart.
+- All 212 backend and 15 frontend tests, and all 47 browser test steps, pass, including upgrade, full downgrade, and a check that fails if models and migrations drift apart.
 
 - With a real Clerk session: the first sign-in creates an ordinary user with no access, the seed script promotes them, and the super admin can then list tenants and open one (with an audit entry). Missing, tampered, and expired tokens get a 401.
 - With real Gemini: PDF, DOCX, HTML, and Markdown files were uploaded, processed, and questioned. Answers cite the right document and page, took 1.1 to 1.8 seconds (12 questions), and were refused when the documents had no answer. A prompt injection inside a document was ignored.
@@ -292,7 +293,7 @@ The other modules in the planned layout don't exist yet. Create each one when it
 - **Frontend (step 5):**
   - The browser calls the API directly, so `FRONTEND_ORIGINS` controls both CORS and which Clerk tokens are accepted. `NEXT_PUBLIC_API_URL` is fixed when the `web` image is built.
   - Answers come from a model that has read untrusted documents. They are rendered as Markdown without images, links, or HTML, so an injected answer can't send data to another site. Keep it that way.
-  - Questions and answers on the Ask page live in memory only, and are gone after a reload. They are saved in `queries`, but no endpoint reads them back.
+  - The Ask page shows your own earlier questions in that organization, 10 at a time (`GET /tenants/{slug}/queries`). Nobody can read someone else's, not even the super admin.
   - `/t/[slug]` in the address picks the tenant. The UI calls tenants "organizations".
   - Next.js 16 differs from older versions (`proxy.ts`, Cache Components). Read `frontend/AGENTS.md` first.
   - `/admin/users` now includes `tenantCount`, which the admin page uses to show who is waiting for access.
@@ -314,6 +315,14 @@ The other modules in the planned layout don't exist yet. Create each one when it
     - Google sometimes suggests waits of milliseconds, which used up all retries in under 40 s. Waits now grow.
     - One large file blocked all others. The worker now runs 4 jobs at once, and PDFs are read 10 pages at a time, taking turns. The extracted text is kept in `parsed.json`, so a retry doesn't read the file again.
     - The vector index missed the best passage for 10 of 72 questions on the test data with pgvector's default `hnsw.ef_search` of 40. It is now 200, which adds about 3 ms. The Kubernetes evals never showed this: at 423 chunks the index was exact.
+
+- **UX round (2026-12-15):**
+  - **Same name, different content:** the API answers an upload with a 409 whose detail has the code `name_taken`, and the page asks: replace, keep both, or don't upload. With "replace", the old version answers questions until the new one is ready, and is then deleted in the same transaction. If the new one fails, the old one stays. If the older document had failed, it's replaced without asking.
+  - **Retry** (`POST .../documents/{id}/retry`) uses the stored file, for any failed document, including ones that will fail again, such as scans.
+  - **Originals** are sent as attachments with a sandbox policy. The page opens PDF and Markdown (as plain text) in a tab and only downloads HTML and DOCX, because uploaded HTML could run scripts as this app. Keep it that way.
+  - **Stop** only stops waiting. The server finishes the answer, so it appears in the history later.
+  - **Deleting an organization** deletes its documents, questions, and files. Audit entries stay, without their link to it. The eval organization is protected. The address of an organization can't be changed.
+  - The admin page asks for new sign-ups every 10 seconds, and people without access check every 5.
 
 **Watch out for:**
 - **Raise `PARSER` in `parsing.py`** when the same file would give different text. Otherwise a retry may reuse the old text.
@@ -349,7 +358,7 @@ The other modules in the planned layout don't exist yet. Create each one when it
 **Possible next work**, none of it agreed with the user yet:
 - Re-index command for real tenants, needed before changing chunk settings.
 - Deployment to a VM: HTTPS, a Clerk production instance, backups of the `db-data` and `doc-data` volumes, and a paid Gemini key before other organizations upload documents.
-- Question history, streaming answers, hybrid search, the reranker, and more eval questions.
+- Streaming answers, hybrid search, the reranker, and more eval questions.
 
 ---
 
