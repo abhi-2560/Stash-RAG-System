@@ -1,19 +1,26 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { unwrap, useApi } from "./api";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { unwrap, useApi, type Document } from "./api";
 
 export const keys = {
   me: ["me"] as const,
   documents: (slug: string) => ["documents", slug] as const,
+  history: (slug: string) => ["history", slug] as const,
   tenants: ["admin", "tenants"] as const,
   users: ["admin", "users"] as const,
   members: (slug: string) => ["admin", "members", slug] as const,
 };
 
-export function useMe() {
+/** With waitForAccess, keeps asking until the person has been added to an organization. */
+export function useMe({ waitForAccess = false } = {}) {
   const api = useApi();
-  return useQuery({ queryKey: keys.me, queryFn: () => unwrap(api.GET("/me")) });
+  return useQuery({
+    queryKey: keys.me,
+    queryFn: () => unwrap(api.GET("/me")),
+    refetchInterval: ({ state: { data } }) =>
+      waitForAccess && data && !data.isSuperAdmin && data.memberships.length === 0 ? 5_000 : false,
+  });
 }
 
 export function useDocuments(slug: string) {
@@ -24,9 +31,33 @@ export function useDocuments(slug: string) {
       unwrap(
         api.GET("/tenants/{tenant_slug}/documents", { params: { path: { tenant_slug: slug } } }),
       ),
-    // Only while something is being processed.
-    refetchInterval: ({ state }) =>
-      state.data?.some((d) => d.status === "pending" || d.status === "processing") ? 3_000 : false,
+    refetchInterval: ({ state: { data } }) => {
+      if (data?.some(isWorking)) return 3_000;
+      // Nobody can ask until a first document is ready, and a colleague may add it.
+      return data && !data.some((d) => d.status === "ready") ? 10_000 : false;
+    },
+  });
+}
+
+export const isWorking = (document: Document) =>
+  document.status === "pending" || document.status === "processing";
+
+const HISTORY_PAGE = 10;
+
+/** Your own earlier questions, newest first. */
+export function useHistory(slug: string) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: keys.history(slug),
+    queryFn: ({ pageParam: before }) =>
+      unwrap(
+        api.GET("/tenants/{tenant_slug}/queries", {
+          params: { path: { tenant_slug: slug }, query: { limit: HISTORY_PAGE, before } },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => (page.length < HISTORY_PAGE ? undefined : page.at(-1)?.id),
+    staleTime: Infinity, // the page marks it outdated after each answer
   });
 }
 
@@ -41,7 +72,13 @@ export function useTenants(enabled = true) {
 
 export function useUsers() {
   const api = useApi();
-  return useQuery({ queryKey: keys.users, queryFn: () => unwrap(api.GET("/admin/users")) });
+  return useQuery({
+    queryKey: keys.users,
+    queryFn: () => unwrap(api.GET("/admin/users")),
+    // So that people who just signed up appear without a reload.
+    refetchInterval: 10_000,
+    refetchOnWindowFocus: "always",
+  });
 }
 
 export function useMembers(slug: string) {

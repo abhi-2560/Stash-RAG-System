@@ -1,10 +1,18 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown } from "lucide-react";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
-import { InlineError, LoadError, Message } from "@/components/states";
+import { ConfirmDialog, useDialog } from "@/components/confirm-dialog";
+import { ErrorText, Loading, LoadError, Message } from "@/components/states";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -25,8 +33,8 @@ const ROLES: Record<Role, string> = { org_admin: "Org admin", user: "User" };
 /** The API enforces who may be here; this only avoids showing a page full of errors. */
 export function Admin() {
   const me = useMe();
-  if (me.error) return <LoadError error={me.error} retry={() => me.refetch()} />;
-  if (!me.data) return null;
+  if (me.error && !me.data) return <LoadError error={me.error} retry={() => me.refetch()} />;
+  if (!me.data) return <Loading />;
   if (!me.data.isSuperAdmin) {
     return (
       <main>
@@ -35,6 +43,32 @@ export function Admin() {
     );
   }
   return <AdminPage />;
+}
+
+/** Adds someone to an organization, or changes their role there. */
+function useSetMember() {
+  const api = useApi();
+  const refresh = useRefreshMembers();
+  return useMutation({
+    mutationFn: ({ slug, userId, role }: { slug: string; userId: string; role: Role }) =>
+      unwrap(
+        api.PUT("/admin/tenants/{tenant_slug}/members/{user_id}", {
+          params: { path: { tenant_slug: slug, user_id: userId } },
+          body: { role },
+        }),
+      ),
+    onSuccess: (_, { slug }) => refresh(slug),
+  });
+}
+
+function useRefreshMembers() {
+  const queries = useQueryClient();
+  return (slug: string) =>
+    Promise.all([
+      queries.invalidateQueries({ queryKey: keys.members(slug) }),
+      queries.invalidateQueries({ queryKey: keys.users }),
+      queries.invalidateQueries({ queryKey: keys.me }), // it may be your own access
+    ]);
 }
 
 function AdminPage() {
@@ -48,7 +82,7 @@ function AdminPage() {
   return (
     <main className="mx-auto max-w-5xl space-y-8 px-4 py-8">
       <h1 className="text-xl font-semibold">Admin</h1>
-      <Waiting />
+      <Waiting tenants={tenants.data ?? []} />
       <div className="grid gap-8 md:grid-cols-[16rem_minmax(0,1fr)]">
         <section aria-labelledby="organizations" className="space-y-4">
           <h2 id="organizations" className="font-semibold">
@@ -74,22 +108,61 @@ function AdminPage() {
           </ul>
           <CreateTenant onCreated={setSelected} />
         </section>
-        {current && <Members key={current.id} tenant={current} />}
+        {current && (
+          <div className="min-w-0 space-y-4">
+            <Organization key={current.id} tenant={current} />
+            <Members key={`members-${current.id}`} tenant={current} />
+          </div>
+        )}
       </div>
     </main>
   );
 }
 
 /** People who signed up and can't do anything until they're added somewhere. */
-function Waiting() {
+function Waiting({ tenants }: { tenants: Tenant[] }) {
   const users = useUsers();
+  const add = useSetMember();
   const waiting = users.data?.filter((user) => user.tenantCount === 0 && !user.isSuperAdmin) ?? [];
   if (waiting.length === 0) return null;
   return (
-    <p className="bg-card rounded-lg border px-4 py-3">
-      <span className="font-medium">Waiting for access:</span>{" "}
-      <span className="break-words">{waiting.map((user) => user.email).join(", ")}</span>
-    </p>
+    <section aria-labelledby="waiting" className="bg-card rounded-lg border px-4 py-3">
+      <h2 id="waiting" className="font-semibold">
+        Waiting for access
+      </h2>
+      <ul className="mt-1 divide-y">
+        {waiting.map((user) => (
+          <li key={user.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <span className="min-w-0 wrap-anywhere">{user.email}</span>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  disabled={add.isPending || tenants.length === 0}
+                  aria-label={`Add ${user.email} to an organization`}
+                >
+                  Add to…
+                  <ChevronDown className="text-muted-foreground" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="max-h-80 w-auto max-w-72 min-w-48">
+                {tenants.map((tenant) => (
+                  <DropdownMenuItem
+                    key={tenant.id}
+                    onSelect={() =>
+                      add.mutate({ slug: tenant.slug, userId: user.id, role: "user" })
+                    }
+                  >
+                    {tenant.name}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </li>
+        ))}
+      </ul>
+      {add.error && <ErrorText error={add.error} />}
+    </section>
   );
 }
 
@@ -144,69 +217,172 @@ function CreateTenant({ onCreated }: { onCreated: (slug: string) => void }) {
             value={slug}
             onChange={(event) => setCustomSlug(event.target.value)}
           />
+          {!slug && (
+            <p className="text-muted-foreground text-sm">
+              Choose an address with the letters a–z, numbers, and hyphens.
+            </p>
+          )}
         </div>
       )}
-      {create.error && <InlineError>{create.error.message}</InlineError>}
-      <Button type="submit" variant="outline" disabled={!name.trim() || create.isPending}>
+      {create.error && <ErrorText error={create.error} />}
+      <Button type="submit" variant="outline" disabled={!name.trim() || !slug || create.isPending}>
         Create organization
       </Button>
     </form>
   );
 }
 
-function Members({ tenant }: { tenant: Tenant }) {
+/** The selected organization's name, with everything that changes the organization itself. */
+function Organization({ tenant }: { tenant: Tenant }) {
   const api = useApi();
   const queries = useQueryClient();
-  const members = useMembers(tenant.slug);
+  const [name, setName] = useState<string | null>(null); // while renaming
+  const [typed, setTyped] = useState("");
+  const deletion = useDialog<Tenant>();
+  const path = { params: { path: { tenant_slug: tenant.slug } } };
 
-  async function refresh() {
-    await Promise.all([
-      queries.invalidateQueries({ queryKey: keys.members(tenant.slug) }),
-      queries.invalidateQueries({ queryKey: keys.users }),
-      queries.invalidateQueries({ queryKey: keys.me }), // it may be your own access
-    ]);
+  const rename = useMutation({
+    mutationFn: (name: string) =>
+      unwrap(api.PATCH("/admin/tenants/{tenant_slug}", { ...path, body: { name } })),
+    onSuccess: async () => {
+      await Promise.all([
+        queries.invalidateQueries({ queryKey: keys.tenants }),
+        queries.invalidateQueries({ queryKey: keys.me }),
+      ]);
+      setName(null);
+    },
+  });
+
+  async function remove() {
+    await unwrap(api.DELETE("/admin/tenants/{tenant_slug}", path));
+    // Another organization may get the same address later.
+    queries.removeQueries({ queryKey: keys.documents(tenant.slug) });
+    queries.removeQueries({ queryKey: keys.history(tenant.slug) });
+    void queries.invalidateQueries({ queryKey: keys.users });
+    void queries.invalidateQueries({ queryKey: keys.me });
+    await queries.invalidateQueries({ queryKey: keys.tenants });
   }
-  const path = (userId: string) => ({
-    params: { path: { tenant_slug: tenant.slug, user_id: userId } },
-  });
-  const set = useMutation({
-    mutationFn: ({ userId, role }: { userId: string; role: Role }) =>
-      unwrap(
-        api.PUT("/admin/tenants/{tenant_slug}/members/{user_id}", {
-          ...path(userId),
-          body: { role },
-        }),
-      ),
-    onSuccess: refresh,
-  });
-  const remove = useMutation({
-    mutationFn: (userId: string) =>
-      unwrap(api.DELETE("/admin/tenants/{tenant_slug}/members/{user_id}", path(userId))),
-    onSuccess: refresh,
-  });
-  const busy = set.isPending || remove.isPending;
-  const error = set.error ?? remove.error ?? members.error;
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (name?.trim()) rename.mutate(name.trim());
+  }
 
   return (
-    <section aria-labelledby="members" className="min-w-0 space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="members" className="font-semibold break-words">
-          Members of {tenant.name}
-        </h2>
-        <Link
-          href={`/t/${tenant.slug}/documents`}
-          className="text-primary text-sm font-medium hover:underline"
-        >
-          Open organization
-        </Link>
-      </div>
-      {error && <InlineError>{error.message}</InlineError>}
+    <header className="space-y-2">
+      {name === null ? (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="min-w-0">
+            <h2 className="font-semibold wrap-anywhere">{tenant.name}</h2>
+            <p className="text-muted-foreground font-mono text-xs wrap-anywhere">
+              /t/{tenant.slug}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline">
+              <Link href={`/t/${tenant.slug}/documents`}>Open organization</Link>
+            </Button>
+            <Button
+              variant="ghost"
+              aria-label={`Rename ${tenant.name}`}
+              onClick={() => {
+                rename.reset();
+                setName(tenant.name);
+              }}
+            >
+              Rename
+            </Button>
+            <Button
+              variant="ghost"
+              className="text-destructive hover:text-destructive"
+              aria-label={`Delete ${tenant.name}`}
+              onClick={() => {
+                setTyped("");
+                deletion.show(tenant);
+              }}
+            >
+              Delete
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="flex flex-wrap gap-2">
+          <Input
+            aria-label="New name"
+            autoFocus
+            required
+            maxLength={200}
+            autoComplete="off"
+            className="min-w-52 flex-1"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            onKeyDown={(event) => event.key === "Escape" && setName(null)}
+          />
+          <Button type="submit" disabled={!name.trim() || rename.isPending}>
+            Save
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => setName(null)}>
+            Cancel
+          </Button>
+        </form>
+      )}
+      {rename.error && name !== null && <ErrorText error={rename.error} />}
+      <ConfirmDialog
+        open={deletion.open}
+        title={`Delete “${deletion.item?.name}”?`}
+        description="This deletes all its documents, and every question its members asked. Members keep their accounts. This can't be undone."
+        confirm="Delete organization"
+        cancel="Keep organization"
+        disabled={typed.trim() !== deletion.item?.name.trim()}
+        action={remove}
+        onClose={deletion.close}
+      >
+        <div className="space-y-1.5">
+          <Label htmlFor="confirm-name" className="leading-normal wrap-anywhere">
+            Type the name to confirm
+          </Label>
+          <Input
+            id="confirm-name"
+            autoComplete="off"
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+          />
+        </div>
+      </ConfirmDialog>
+    </header>
+  );
+}
+
+function Members({ tenant }: { tenant: Tenant }) {
+  const api = useApi();
+  const refresh = useRefreshMembers();
+  const members = useMembers(tenant.slug);
+  const set = useSetMember();
+  const toRemove = useDialog<Member>();
+  const error = set.error ?? members.error;
+
+  async function remove() {
+    if (!toRemove.item) return;
+    await unwrap(
+      api.DELETE("/admin/tenants/{tenant_slug}/members/{user_id}", {
+        params: { path: { tenant_slug: tenant.slug, user_id: toRemove.item.userId } },
+      }),
+    );
+    await refresh(tenant.slug);
+  }
+
+  return (
+    <section aria-labelledby="members" className="space-y-4">
+      <h3 id="members" className="font-medium">
+        Members
+      </h3>
+      {error && <ErrorText error={error} />}
       {members.data ? (
         <>
           <AddMember
             members={members.data}
-            busy={busy}
-            onAdd={(userId, role) => set.mutate({ userId, role })}
+            busy={set.isPending}
+            onAdd={(userId, role) => set.mutate({ slug: tenant.slug, userId, role })}
           />
           {members.data.length === 0 ? (
             <p className="text-muted-foreground">
@@ -222,15 +398,17 @@ function Members({ tenant }: { tenant: Tenant }) {
                   <RoleSelect
                     label={`Role of ${member.email}`}
                     value={member.role}
-                    disabled={busy}
-                    onChange={(role) => set.mutate({ userId: member.userId, role })}
+                    disabled={set.isPending}
+                    onChange={(role) =>
+                      set.mutate({ slug: tenant.slug, userId: member.userId, role })
+                    }
                   />
                   <Button
                     variant="ghost"
                     size="sm"
-                    disabled={busy}
+                    disabled={set.isPending}
                     aria-label={`Remove ${member.email}`}
-                    onClick={() => remove.mutate(member.userId)}
+                    onClick={() => toRemove.show(member)}
                   >
                     Remove
                   </Button>
@@ -245,6 +423,15 @@ function Members({ tenant }: { tenant: Tenant }) {
       ) : (
         !members.error && <Skeleton className="h-24" />
       )}
+      <ConfirmDialog
+        open={toRemove.open}
+        title={`Remove ${toRemove.item?.email}?`}
+        description={`They lose access to ${tenant.name} at once. You can add them again later.`}
+        confirm="Remove member"
+        cancel="Keep member"
+        action={remove}
+        onClose={toRemove.close}
+      />
     </section>
   );
 }
@@ -265,7 +452,7 @@ function AddMember({
   const candidates = users.data?.filter((user) => !memberIds.has(user.id)) ?? [];
   const chosen = candidates.some((user) => user.id === userId) ? userId : "";
 
-  if (users.error) return <InlineError>{users.error.message}</InlineError>;
+  if (users.error && !users.data) return <ErrorText error={users.error} />;
   if (candidates.length === 0) return null;
   return (
     <div className="flex flex-wrap gap-2">

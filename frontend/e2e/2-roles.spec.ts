@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { addDocuments, ask, callApi, deleteDocument } from "./app";
+import { addDocuments, ask, callApi, deleteDocument, dialog } from "./app";
 import { signedIn, testUser, type Role } from "./users";
 
 // One story in order: nobody has access, the owner gives it, and takes it away again.
@@ -27,7 +27,10 @@ for (const role of ["member", "orgAdmin"] as const) {
     await expect(page.getByRole("link", { name: "Admin" })).toBeHidden();
 
     await page.goto("/t/default/documents");
-    await expect(page.getByText("no access to this tenant")).toBeVisible();
+    await expect(page.getByText("You don't have access to this organization.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Ask", exact: true })).toBeHidden();
+    await page.getByRole("button", { name: "Go to the start page" }).click();
+    await expect(page.getByRole("heading", { name: "You don't have access yet" })).toBeVisible();
     await page.goto("/admin");
     await expect(page.getByText("Only the super admin can open this page")).toBeVisible();
   });
@@ -36,14 +39,14 @@ for (const role of ["member", "orgAdmin"] as const) {
 test("the owner creates an organization and adds both", async ({ browser }) => {
   const page = await open(browser, "owner", "/");
   await expect(page).toHaveURL(/\/admin$/); // a super admin without memberships starts here
-  const waiting = page.getByText("Waiting for access:").locator("..");
+  const waiting = page.getByRole("region", { name: "Waiting for access" });
   await expect(waiting).toContainText(testUser("member").email);
   await expect(waiting).toContainText(testUser("orgAdmin").email);
 
   await page.getByLabel("New organization").fill("Acme Ünited!");
   await expect(page.getByLabel("Address: /t/…")).toHaveValue(SLUG);
   await page.getByRole("button", { name: "Create organization" }).click();
-  await expect(page.getByRole("heading", { name: "Members of Acme Ünited!" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Acme Ünited!" })).toBeVisible();
 
   for (const [role, label] of [
     ["member", "User"],
@@ -60,7 +63,7 @@ test("the owner creates an organization and adds both", async ({ browser }) => {
   await page.getByLabel("New organization").fill("Again");
   await page.getByLabel("Address: /t/…").fill(SLUG);
   await page.getByRole("button", { name: "Create organization" }).click();
-  await expect(page.getByText("slug is already taken")).toBeVisible();
+  await expect(page.getByText("That address is already taken.")).toBeVisible();
 });
 
 for (const role of ["member", "orgAdmin"] as const) {
@@ -117,15 +120,18 @@ test("a removed member loses access at once, even on an open page", async ({ bro
 
   const { email } = testUser("member");
   const owner = await open(browser, "owner", "/admin");
-  await owner.getByRole("button", { name: "Acme Ünited!" }).click();
+  await owner.getByRole("button", { name: "Acme Ünited!", exact: true }).click();
   await choose(owner, `Role of ${testUser("orgAdmin").email}`, "User");
   await expect(
     owner.getByRole("combobox", { name: `Role of ${testUser("orgAdmin").email}` }),
   ).toHaveText("User");
   await owner.getByRole("button", { name: `Remove ${email}` }).click();
-  await expect(owner.getByText("Waiting for access:").locator("..")).toContainText(email);
+  await dialog(owner).getByRole("button", { name: "Remove member" }).click();
+  await expect(owner.getByRole("region", { name: "Waiting for access" })).toContainText(email);
 
-  await expect(await ask(member, "When do backups run?")).toContainText("no access to this tenant");
+  await expect(await ask(member, "When do backups run?")).toContainText(
+    "You don't have access to this organization.",
+  );
   await member.goto("/");
   await expect(member.getByRole("heading", { name: "You don't have access yet" })).toBeVisible();
 });

@@ -1,9 +1,11 @@
 """Answer a question from a tenant's documents."""
 
 import time
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from uuid import UUID
 
+from sqlalchemy import delete, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.db.models import Query
@@ -132,6 +134,29 @@ def ask(
     session.add(query)
     session.flush()
     return query, answer
+
+
+def list_queries(
+    session: Session, *, tenant_id: UUID, user_id: UUID, limit: int, before: UUID | None = None
+) -> Sequence[Query]:
+    """One person's own questions, newest first. `before` is the ID of the oldest one seen."""
+    statement = (
+        select(Query)
+        .where(Query.tenant_id == tenant_id, Query.user_id == user_id)
+        .order_by(Query.created_at.desc(), Query.id.desc())
+        .limit(limit)
+    )
+    if before is not None:
+        seen = select(Query.created_at, Query.id).where(
+            Query.id == before, Query.tenant_id == tenant_id, Query.user_id == user_id
+        )
+        statement = statement.where(tuple_(Query.created_at, Query.id) < seen.scalar_subquery())
+    return session.scalars(statement).all()
+
+
+def delete_tenant_queries(session: Session, tenant_id: UUID) -> None:
+    """Caller commits."""
+    session.execute(delete(Query).where(Query.tenant_id == tenant_id))
 
 
 def _citation(number: int, hit: Hit) -> Citation:

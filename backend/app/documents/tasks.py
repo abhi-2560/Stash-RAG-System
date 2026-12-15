@@ -55,14 +55,14 @@ def ingest_document(context: JobContext, *, tenant_id: str, document_id: str) ->
             mark_failed(
                 session,
                 **ids,
-                error="The AI service's daily limit is used up. Upload the file again tomorrow.",
+                error="The AI service's daily limit is used up. Try again tomorrow.",
             )
         except LLMUnavailable:
             if context.job.attempts >= RETRIES:
                 mark_failed(
                     session,
                     **ids,
-                    error="The AI service was unavailable. Upload the file again to retry.",
+                    error="The AI service was unavailable. Try again in a few minutes.",
                 )
             raise
         except Exception:

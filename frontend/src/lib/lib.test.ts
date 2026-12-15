@@ -1,8 +1,8 @@
 import type { Element, Root } from "hast";
 import { describe as group, expect, test } from "vitest";
 import { ApiError, describe, shouldRetry, unwrap, type Citation } from "./api";
-import { citationMarkers, plainPassage } from "./citations";
-import { slugify, timeAgo, uploadProblem } from "./format";
+import { citationMarkers, plainPassage, repairTables } from "./citations";
+import { count, slugify, timeAgo, uploadProblem } from "./format";
 
 function cite(marker: string): Citation {
   return { marker, documentId: "d", docTitle: "t", page: null, snippet: "s" };
@@ -46,6 +46,33 @@ group("citationMarkers", () => {
 
 test("plainPassage", () => {
   expect(plainPassage("## Title\n\nText #1\n \n  - item\n")).toBe("Title\nText #1\n  - item");
+  expect(plainPassage("| A | B |\n|---|:-:|\n| **1** | `x` |")).toBe("A · B\n1 · x");
+  expect(plainPassage("*Note*: see [the guide](https://x.example)")).toBe("Note: see the guide");
+  // Symbols that aren't formatting stay.
+  for (const text of ["2 * 3 * 4", "a*b*c", "snake_case_name", "a || b", "__init__.py"]) {
+    expect(plainPassage(text)).toBe(text);
+  }
+});
+
+group("repairTables", () => {
+  const divider = "|---|---|";
+  test("leaves whole tables, text, and code alone", () => {
+    for (const text of [
+      `| A | B |\n${divider}\n| 1 | 2 |\n| 3 | 4 |`,
+      "a | b\nplain text",
+      "```\n| not | a table |\n```",
+    ]) {
+      expect(repairTables(text)).toBe(text);
+    }
+  });
+  test("gives a table that lost its first rows an empty header", () => {
+    expect(repairTables("| 1 | 2 |\n| 3 | 4 |")).toBe(`\n| | |\n${divider}\n| 1 | 2 |\n| 3 | 4 |`);
+    expect(repairTables(`${divider}\n| 1 | 2 |`)).toBe(`\n| | |\n${divider}\n| 1 | 2 |`);
+  });
+});
+
+test("count", () => {
+  expect([count(1, "document"), count(2, "document")]).toEqual(["1 document", "2 documents"]);
 });
 
 test("timeAgo", () => {
@@ -73,6 +100,7 @@ test("uploadProblem", () => {
 test("describe turns API errors into sentences", () => {
   expect(describe(409, { detail: "Already uploaded." })).toBe("Already uploaded.");
   expect(describe(422, { detail: [{ msg: "Too long" }] })).toBe("Too long");
+  expect(describe(409, { detail: { code: "name_taken", message: "Taken." } })).toBe("Taken.");
   expect(describe(500, undefined)).toMatch(/Something went wrong/);
 });
 
@@ -82,6 +110,9 @@ test("unwrap", async () => {
   await expect(
     unwrap(Promise.resolve({ error: { detail: "No" }, response: response(403) })),
   ).rejects.toMatchObject({ status: 403, message: "No" });
+  await expect(
+    unwrap(Promise.resolve({ error: { detail: { code: "x" } }, response: response(409) })),
+  ).rejects.toMatchObject({ code: "x" });
   // An error response with an empty body must not pass as success.
   await expect(unwrap(Promise.resolve({ response: response(502) }))).rejects.toThrow(ApiError);
   await expect(unwrap(Promise.reject(new TypeError("x")))).rejects.toMatchObject({ status: 0 });

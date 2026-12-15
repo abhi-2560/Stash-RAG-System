@@ -24,7 +24,7 @@ app.add_middleware(LimitBodySize, max_bytes=MAX_UPLOAD_BYTES + 1024 * 1024)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=sorted(get_settings().allowed_origins),
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
     max_age=3600,
 )

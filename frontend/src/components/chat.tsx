@@ -1,63 +1,131 @@
 "use client";
 
-import { useMutation } from "@tanstack/react-query";
-import { ArrowUp } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ArrowUp, Square } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { AnswerView } from "@/components/answer";
-import { InlineError, LoadError, Message } from "@/components/states";
+import { ErrorText, InlineError, Loading, LoadError, Message } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { unwrap, useApi, type Answer } from "@/lib/api";
-import { useDocuments } from "@/lib/queries";
+import { count, timeAgo } from "@/lib/format";
+import { isWorking, keys, useDocuments, useHistory } from "@/lib/queries";
 
 const MAX_QUESTION = 2000;
 
-type Exchange = { id: number; question: string; answer?: Answer; error?: string };
+type Exchange = {
+  key: string;
+  question: string;
+  askedAt?: string; // earlier questions only
+  answer?: Answer;
+  error?: Error;
+  stopped?: boolean;
+};
 
 export function Chat({ slug }: { slug: string }) {
   const api = useApi();
+  const queries = useQueryClient();
   const documents = useDocuments(slug);
-  const [exchanges, setExchanges] = useState<Exchange[]>([]);
+  const history = useHistory(slug);
+  const [asked, setAsked] = useState<Exchange[]>([]); // since the page was opened
   const [draft, setDraft] = useState("");
+  const main = useRef<HTMLElement>(null);
   const latest = useRef<HTMLElement>(null);
-  const count = exchanges.length;
+  const running = useRef<AbortController>(null);
 
-  function update(id: number, change: Partial<Exchange>) {
-    setExchanges((all) => all.map((e) => (e.id === id ? { ...e, ...change } : e)));
+  // Once outdated, the history also contains questions from this visit.
+  const answeredHere = new Set(asked.map((exchange) => exchange.answer?.id));
+  const earlier: Exchange[] = (history.data?.pages.flat() ?? [])
+    .filter((past) => !answeredHere.has(past.id))
+    .map((past) => ({
+      key: past.id,
+      question: past.question,
+      askedAt: past.createdAt,
+      answer: past,
+    }))
+    .reverse();
+  const exchanges = [...earlier, ...asked];
+  const newest = exchanges.at(-1)?.key;
+
+  const ready = documents.data?.filter((d) => d.status === "ready").length ?? 0;
+  const working = documents.data?.filter(isWorking).length ?? 0;
+  const nothingToSearch = !!documents.data && ready === 0;
+
+  function update(key: string, change: Partial<Exchange>) {
+    setAsked((all) => all.map((e) => (e.key === key ? { ...e, ...change } : e)));
   }
 
   const ask = useMutation({
-    mutationFn: ({ question }: { id: number; question: string }) =>
+    mutationFn: ({ question, signal }: { key: string; question: string; signal: AbortSignal }) =>
       unwrap(
         api.POST("/tenants/{tenant_slug}/query", {
           params: { path: { tenant_slug: slug } },
           body: { question },
+          signal,
         }),
       ),
-    onSuccess: (answer, { id }) => update(id, { answer }),
-    onError: (error, { id }) => update(id, { error: error.message }),
+    onSuccess: (answer, { key }) => {
+      update(key, { answer });
+      // Only marks it: the answer is on the page already.
+      void queries.invalidateQueries({ queryKey: keys.history(slug), refetchType: "none" });
+    },
+    onError: (error, { key, signal }) =>
+      update(key, signal.aborted ? { stopped: true } : { error }),
   });
 
-  // Bring a new question to the top, leaving room below for its answer.
+  function start(key: string, question: string) {
+    running.current = new AbortController();
+    ask.mutate({ key, question, signal: running.current.signal });
+  }
+
+  // Bring the newest question to the top, leaving room below for its answer. Coming back to
+  // this page runs effects again, which must not move it.
+  const shown = useRef<string>(undefined);
   useEffect(() => {
-    if (count) latest.current?.scrollIntoView({ block: "start" });
-  }, [count]);
+    if (!newest || shown.current === newest) return;
+    shown.current = newest;
+    latest.current?.scrollIntoView({ block: "start" });
+  }, [newest]);
+
+  // Earlier questions are added above. Keep what was visible where it was.
+  const before = useRef<number>(null);
+  useLayoutEffect(() => {
+    const area = main.current?.parentElement;
+    if (!area || before.current === null) return;
+    area.scrollTop += area.scrollHeight - before.current;
+    before.current = null;
+  }, [earlier.length]);
+
+  function showEarlier() {
+    before.current = main.current?.parentElement?.scrollHeight ?? null;
+    void history.fetchNextPage().then(({ isError }) => {
+      if (isError) before.current = null;
+    });
+  }
 
   function submit(event?: FormEvent) {
     event?.preventDefault();
     const question = draft.trim();
-    if (!question || ask.isPending) return;
-    const id = count;
-    setExchanges((all) => [...all, { id, question }]);
+    if (!question || ask.isPending || nothingToSearch) return;
+    const key = `asked-${asked.length}`;
+    setAsked((all) => [...all, { key, question }]);
     setDraft("");
-    ask.mutate({ id, question });
+    start(key, question);
   }
 
-  function retry({ id, question }: Exchange) {
-    update(id, { error: undefined });
-    ask.mutate({ id, question });
+  function retry({ key, question }: Exchange) {
+    update(key, { error: undefined, stopped: undefined });
+    start(key, question);
   }
 
   function onKeyDown(event: KeyboardEvent) {
@@ -68,37 +136,64 @@ export function Chat({ slug }: { slug: string }) {
     }
   }
 
-  if (documents.error && count === 0) {
+  if (documents.error && !documents.data && asked.length === 0) {
     return <LoadError error={documents.error} retry={() => documents.refetch()} />;
   }
 
   return (
-    <main className="mx-auto flex min-h-full max-w-6xl flex-col px-4">
+    <main ref={main} className="mx-auto flex min-h-full max-w-5xl flex-col px-4">
       <div className="flex-1 pb-8">
-        {count === 0 && documents.data && (
-          <Welcome
-            slug={slug}
-            ready={documents.data.filter((d) => d.status === "ready").length}
-            working={documents.data.some(
-              (d) => d.status === "pending" || d.status === "processing",
-            )}
-          />
+        {exchanges.length > 0 && <h1 className="sr-only">Ask</h1>}
+        {history.error && (
+          <div className="flex flex-wrap items-center gap-3 pt-8">
+            <InlineError>Your earlier questions could not be loaded.</InlineError>
+            <Button variant="outline" size="sm" onClick={() => history.refetch()}>
+              Load them again
+            </Button>
+          </div>
         )}
+        {history.hasNextPage && (
+          <div className="pt-6 text-center">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={history.isFetchingNextPage}
+              onClick={showEarlier}
+            >
+              Show earlier questions
+            </Button>
+          </div>
+        )}
+        {exchanges.length === 0 &&
+          (documents.isPending || history.isPending ? (
+            <Loading />
+          ) : (
+            <Welcome slug={slug} ready={ready} working={working > 0} />
+          ))}
         {exchanges.map((exchange, index) => (
           <article
-            key={exchange.id}
-            ref={index === count - 1 ? latest : undefined}
+            key={exchange.key}
+            ref={index === exchanges.length - 1 ? latest : undefined}
             className="scroll-mt-2 border-b py-8 last:min-h-[60vh] last:border-0"
           >
-            <h2 className="mb-4 max-w-prose text-lg font-semibold break-words whitespace-pre-wrap">
-              {exchange.question}
-            </h2>
+            <div className="mb-4">
+              <h2 className="max-w-prose text-lg font-semibold break-words whitespace-pre-wrap">
+                {exchange.question}
+              </h2>
+              {exchange.askedAt && (
+                <p className="text-muted-foreground mt-0.5 text-sm">{timeAgo(exchange.askedAt)}</p>
+              )}
+            </div>
             <div aria-live="polite">
               {exchange.answer ? (
-                <AnswerView answer={exchange.answer} />
-              ) : exchange.error ? (
+                <AnswerView slug={slug} answer={exchange.answer} documents={documents.data} />
+              ) : exchange.error || exchange.stopped ? (
                 <div className="flex flex-wrap items-center gap-3">
-                  <InlineError>{exchange.error}</InlineError>
+                  {exchange.error ? (
+                    <ErrorText error={exchange.error} />
+                  ) : (
+                    <p className="text-muted-foreground text-sm">You stopped this question.</p>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"
@@ -125,6 +220,7 @@ export function Chat({ slug }: { slug: string }) {
         <div className="bg-card border-input focus-within:border-ring focus-within:ring-ring/30 flex items-end gap-2 rounded-xl border p-2 focus-within:ring-3">
           <Textarea
             aria-label="Your question"
+            aria-describedby="question-hint"
             placeholder="Ask a question about your documents"
             autoFocus
             rows={1}
@@ -134,21 +230,62 @@ export function Chat({ slug }: { slug: string }) {
             onKeyDown={onKeyDown}
             className="max-h-48 min-h-9 resize-none border-0 bg-transparent text-base shadow-none focus-visible:ring-0 dark:bg-transparent"
           />
-          <Button
-            type="submit"
-            size="icon-lg"
-            aria-label="Ask"
-            disabled={!draft.trim() || ask.isPending}
-          >
-            <ArrowUp />
-          </Button>
+          {ask.isPending ? (
+            <Button
+              key="stop" // a new button, so a double click on Ask doesn't also stop it
+              type="button"
+              size="icon-lg"
+              variant="outline"
+              aria-label="Stop"
+              onClick={() => running.current?.abort()}
+            >
+              <Square className="fill-current" />
+            </Button>
+          ) : (
+            <Button
+              key="ask"
+              type="submit"
+              size="icon-lg"
+              aria-label="Ask"
+              disabled={!draft.trim() || nothingToSearch}
+            >
+              <ArrowUp />
+            </Button>
+          )}
         </div>
-        <p className="text-muted-foreground mt-2 text-center text-xs">
-          Each question is answered on its own, so include what it&apos;s about.
+        <p id="question-hint" className="text-muted-foreground mt-2 text-center text-xs">
+          <Hint slug={slug} nothingToSearch={nothingToSearch} working={working} />
         </p>
       </form>
     </main>
   );
+}
+
+function Hint({
+  slug,
+  nothingToSearch,
+  working,
+}: {
+  slug: string;
+  nothingToSearch: boolean;
+  working: number;
+}): ReactNode {
+  if (nothingToSearch && working === 0) {
+    return (
+      <>
+        There is nothing to search yet.{" "}
+        <Link href={`/t/${slug}/documents`} className="text-primary font-medium hover:underline">
+          Add a document
+        </Link>{" "}
+        before you ask.
+      </>
+    );
+  }
+  if (nothingToSearch) return "You can ask as soon as the first document is ready.";
+  if (working > 0) {
+    return `${count(working, "document")} still being processed. Answers don't include ${working === 1 ? "it" : "them"} yet.`;
+  }
+  return "Each question is answered on its own, so include what it's about.";
 }
 
 function Welcome({ slug, ready, working }: { slug: string; ready: number; working: boolean }) {

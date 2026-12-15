@@ -5,10 +5,11 @@ from uuid import uuid4
 import pytest
 from conftest import as_user
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app.db.models import AuditLog, User
+from app.db.models import AuditLog, Chunk, Document, EvalDataset, Membership, Query, Tenant, User
+from app.documents.indexes import ensure_active_index
 from app.main import app
 from app.tenants import service as tenants
 
@@ -199,3 +200,76 @@ def test_no_endpoint_can_grant_super_admin(client, session, world) -> None:
 
     admins = session.scalars(select(User.email).where(User.is_super_admin)).all()
     assert admins == ["owner@example.com"]
+
+
+def test_renaming_a_tenant(client, session, world) -> None:
+    url, owner = "/admin/tenants/a", as_user("owner")
+    body = client.patch(url, json={"name": "Better"}, headers=owner).json()
+    assert (body["name"], body["slug"]) == ("Better", "a")
+    assert (
+        client.get("/me", headers=as_user("member_a")).json()["memberships"][0]["tenantName"]
+        == "Better"
+    )
+    for bad in ({"name": ""}, {"name": "x", "slug": "y"}):
+        assert client.patch(url, json=bad, headers=owner).status_code == 422
+    assert client.patch("/admin/tenants/nope", json={"name": "x"}, headers=owner).status_code == 404
+    assert audit(session) == [("tenant:rename", "A -> Better")]
+
+
+def test_deleting_a_tenant_takes_only_its_own_data(client, session, storage, world) -> None:
+    owner = as_user("owner")
+    for tenant, member in ((world.a, world.member_a), (world.b, world.member_b)):
+        storage.write(f"{tenant.id}/docs/x/original.md", b"x")
+        index = ensure_active_index(session, tenant.id)
+        document = session.scalars(select(Document).where(Document.tenant_id == tenant.id)).one()
+        session.add_all(
+            [
+                Chunk(
+                    tenant_id=tenant.id,
+                    document_id=document.id,
+                    index_version_id=index.id,
+                    content="x",
+                    char_start=0,
+                    char_end=1,
+                    embedding=[0.1] * 1024,
+                    doc_title="x",
+                    doc_type="md",
+                ),
+                Query(
+                    tenant_id=tenant.id,
+                    user_id=member.id,
+                    index_version_id=index.id,
+                    question="?",
+                    model="m",
+                ),
+            ]
+        )
+    session.commit()
+    client.get("/tenants/a/documents", headers=owner)  # leaves an audit entry about it
+    a_id, b_id = world.a.id, world.b.id
+
+    assert client.delete("/admin/tenants/a", headers=owner).status_code == 204
+    for table in (Document, Chunk, Query, Membership):
+        assert set(session.scalars(select(table.tenant_id))) == {b_id}, table
+    assert [t.slug for t in session.scalars(select(Tenant))] == ["b"]
+    assert not (storage._root / str(a_id)).exists()
+    assert (storage._root / str(b_id) / "docs/x/original.md").exists()
+    indexes = session.scalars(
+        text("SELECT indexname FROM pg_indexes WHERE indexname LIKE 'chunks_hnsw_v%'")
+    )
+    assert len(indexes.all()) == 1
+
+    assert client.get("/me", headers=as_user("member_a")).json()["memberships"] == []
+    assert client.get("/tenants/a/documents", headers=as_user("member_a")).status_code == 403
+    assert client.delete("/admin/tenants/a", headers=owner).status_code == 404
+    assert audit(session) == [
+        ("documents:read", "GET /tenants/a/documents"),
+        ("tenant:delete", "a (A)"),
+    ]
+
+
+def test_the_eval_tenant_cant_be_deleted(client, session, world) -> None:
+    session.add(EvalDataset(tenant_id=world.a.id, name="golden", version=1))
+    session.commit()
+    assert client.delete("/admin/tenants/a", headers=as_user("owner")).status_code == 409
+    assert session.get(Tenant, world.a.id) is not None

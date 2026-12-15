@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { LoadError, Message } from "@/components/states";
+import { Loading, LoadError, Message } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { lastTenant } from "@/lib/last-tenant";
 import { useMe } from "@/lib/queries";
@@ -10,7 +10,7 @@ import { useMe } from "@/lib/queries";
 /** Sends people to the organization they used last, or tells them they have none yet. */
 export function Start() {
   const router = useRouter();
-  const me = useMe();
+  const me = useMe({ waitForAccess: true });
 
   let target: string | null = null;
   if (me.data) {
@@ -24,20 +24,20 @@ export function Start() {
     if (target) router.replace(target);
   }, [router, target]);
 
-  if (me.error) return <LoadError error={me.error} retry={() => me.refetch()} />;
-  if (!me.data || target) return null;
+  if (me.error && !me.data) return <LoadError error={me.error} retry={() => me.refetch()} />;
+  if (!me.data || target) return <Loading />;
   return (
     <main>
       <Message
         title="You don't have access yet"
         action={
-          <Button variant="outline" disabled={me.isFetching} onClick={() => me.refetch()}>
+          <Button variant="outline" onClick={() => me.refetch()}>
             Check again
           </Button>
         }
       >
         You&apos;re signed in as {me.data.email}. Ask your administrator to add you to an
-        organization.
+        organization. This page opens it as soon as they have.
       </Message>
     </main>
   );

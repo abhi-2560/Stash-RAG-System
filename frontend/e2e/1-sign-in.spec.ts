@@ -21,6 +21,7 @@ test("signing in with the form, then out", async ({ page }) => {
   const { email, password } = testUser("member");
   await setupClerkTestingToken({ page });
   await page.goto("/sign-in");
+  await expect(page.getByLabel("Email address")).toHaveCSS("border-top-width", "1px"); // visible
   await page.getByLabel("Email address").fill(email);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByLabel("Password", { exact: true }).fill(password);

@@ -11,6 +11,7 @@ type Schemas = components["schemas"];
 export type Me = Schemas["MeOut"];
 export type Document = Schemas["DocumentOut"];
 export type Answer = Schemas["QueryOut"];
+export type PastAnswer = Schemas["PastQueryOut"];
 export type Citation = Schemas["CitationOut"];
 export type Tenant = Schemas["TenantOut"];
 export type Member = Schemas["MemberOut"];
@@ -21,6 +22,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** Set when the page must react to this particular error. */
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -53,9 +56,17 @@ export async function unwrap<T>(
     throw new ApiError(0, "Can't reach the server. Check your connection and try again.");
   }
   if (!result.response.ok) {
-    throw new ApiError(result.response.status, describe(result.response.status, result.error));
+    const { status } = result.response;
+    throw new ApiError(status, describe(status, result.error), detailOf(result.error)?.code);
   }
   return result.data as T; // undefined for 204, where T is too
+}
+
+type Detail = { code?: string; message?: string };
+
+function detailOf(error: unknown): Detail | undefined {
+  const detail = (error as { detail?: unknown } | undefined)?.detail;
+  return detail && typeof detail === "object" ? (detail as Detail) : undefined;
 }
 
 export function describe(status: number, error: unknown): string {
@@ -64,7 +75,7 @@ export function describe(status: number, error: unknown): string {
   const detail = (error as { detail?: unknown } | undefined)?.detail;
   if (typeof detail === "string") return detail;
   if (Array.isArray(detail) && typeof detail[0]?.msg === "string") return detail[0].msg;
-  return "Something went wrong. Try again.";
+  return detailOf(error)?.message ?? "Something went wrong. Try again.";
 }
 
 /** Network problems and server errors may pass; a 403 or 404 won't. */

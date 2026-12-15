@@ -212,3 +212,9 @@ def question_key(dataset_id: UUID, name: str, root: Path = EVALS_DIR) -> dict[UU
 
 def dump(value: object) -> str:
     return json.dumps(value, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+
+
+def holds_evals(session: Session, tenant_id: UUID) -> bool:
+    return (
+        session.scalar(select(EvalDataset.id).where(EvalDataset.tenant_id == tenant_id)) is not None
+    )
