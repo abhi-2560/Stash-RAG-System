@@ -13,8 +13,10 @@ docker compose up -d --build --wait      # database, migrations, API, worker, we
 docker compose exec api python -m app.seed
 ```
 
-Open http://localhost:3001 and sign in. New accounts have no access until the super admin adds
-them to an organization on the Admin page.
+Open http://localhost:3001 and sign in. Access is by invitation only: the super admin invites
+people by email on the Admin page, and they join that organization when they first sign in
+with that email. Roles and journeys: [docs/user-journeys.md](docs/user-journeys.md); tables:
+[docs/db-schema.md](docs/db-schema.md).
 
 API docs: http://localhost:8000/docs. Every endpoint except `/health` needs a Clerk session token.
 

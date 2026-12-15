@@ -12,7 +12,7 @@ for (const path of ["/", "/admin", "/t/default/chat", "/t/default/documents"]) {
 }
 
 test("the API refuses requests without a token", async ({ request }) => {
-  for (const path of ["/me", "/admin/users", "/tenants/default/documents"]) {
+  for (const path of ["/me", "/admin/tenants", "/tenants/default/documents"]) {
     expect((await request.get(API_URL + path)).status()).toBe(401);
   }
 });
@@ -31,7 +31,8 @@ test("signing in with the form, then out", async ({ page }) => {
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await sent;
   await page.getByLabel("Enter verification code").pressSequentially("424242");
-  await expect(page.getByRole("heading", { name: "You don't have access yet" })).toBeVisible();
+  // Not invited yet: that happens in 2-roles.
+  await expect(page.getByRole("heading", { name: "You don't have access" })).toBeVisible();
 
   await page.getByRole("button", { name: "Open user menu" }).click();
   await page.getByRole("button", { name: "Sign out" }).click();

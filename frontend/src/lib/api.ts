@@ -15,7 +15,9 @@ export type PastAnswer = Schemas["PastQueryOut"];
 export type Citation = Schemas["CitationOut"];
 export type Tenant = Schemas["TenantOut"];
 export type Member = Schemas["MemberOut"];
-export type Role = Schemas["MemberIn"]["role"];
+/** What an organization's people can be. The super admin is not one of them. */
+export type Persona = Schemas["MemberIn"]["persona"];
+export type Invitation = Schemas["InvitationOut"];
 
 /** The API said no. The message is safe to show. */
 export class ApiError extends Error {

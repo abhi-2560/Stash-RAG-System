@@ -1,29 +1,27 @@
 """Platform management, super admin only. Every change is written to the audit log.
 
-Nothing here can create a super admin: roles are limited to org_admin and user, and
-unknown fields are rejected.
+Nothing here can create a super admin or delete anything: personas are limited to
+org_admin and org_member, unknown fields are rejected, and tenants are suspended, never
+deleted.
 """
 
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import Field
+from pydantic import Field, model_validator
 
+from app.api import members
+from app.api.members import InvitationIn, InvitationOut, MemberIn, MemberOut
 from app.api.schemas import ApiModel
 from app.auth.dependencies import DbSession, SuperAdmin, get_super_admin
 from app.db.models import Tenant
-from app.documents import indexes
-from app.documents import service as documents
-from app.evals.dataset import holds_evals
-from app.providers.storage import Storage, get_storage
-from app.rag import service as rag
 from app.tenants import service as tenants
 
 # The router-level check also covers any route added later without a SuperAdmin argument.
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(get_super_admin)])
 
-Role = Literal["org_admin", "user"]
+TenantStatus = Literal["active", "suspended"]
 
 
 class TenantIn(ApiModel):
@@ -31,31 +29,25 @@ class TenantIn(ApiModel):
     name: str = Field(min_length=1, max_length=200)
 
 
-class TenantNameIn(ApiModel):
-    name: str = Field(min_length=1, max_length=200)
+class TenantPatchIn(ApiModel):
+    """Rename, suspend, or make active again. The slug never changes, so links keep
+    working."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    status: TenantStatus | None = None
+
+    @model_validator(mode="after")
+    def something_to_change(self) -> "TenantPatchIn":
+        if self.name is None and self.status is None:
+            raise ValueError("give name, status, or both")
+        return self
 
 
 class TenantOut(ApiModel):
     id: UUID
     slug: str
     name: str
-
-
-class UserOut(ApiModel):
-    id: UUID
-    email: str
-    is_super_admin: bool
-    tenant_count: int
-
-
-class MemberIn(ApiModel):
-    role: Role
-
-
-class MemberOut(ApiModel):
-    user_id: UUID
-    email: str
-    role: Role
+    status: TenantStatus
 
 
 def tenant_from_path(tenant_slug: str, session: DbSession) -> Tenant:
@@ -68,15 +60,7 @@ def tenant_from_path(tenant_slug: str, session: DbSession) -> Tenant:
 TenantFromPath = Annotated[Tenant, Depends(tenant_from_path)]
 
 
-@router.get("/users")
-def list_users(session: DbSession) -> list[UserOut]:
-    """Everyone who has signed in, including people with no tenant yet."""
-    return [
-        UserOut(
-            id=user.id, email=user.email, is_super_admin=user.is_super_admin, tenant_count=count
-        )
-        for user, count in tenants.list_users(session)
-    ]
+# --- Tenants ---
 
 
 @router.get("/tenants")
@@ -86,98 +70,82 @@ def list_tenants(session: DbSession) -> list[TenantOut]:
 
 @router.post("/tenants", status_code=201)
 def create_tenant(body: TenantIn, admin: SuperAdmin, session: DbSession) -> TenantOut:
-    tenant = tenants.create_tenant(session, slug=body.slug, name=body.name)
+    tenant = tenants.create_tenant(session, slug=body.slug, name=body.name, created_by=admin.id)
     if tenant is None:
         raise HTTPException(409, "That address is already taken. Choose another.")
     tenants.record_audit(
-        session, actor_user_id=admin.id, tenant_id=tenant.id, action="tenant:create"
+        session,
+        actor_user_id=admin.id,
+        tenant_id=tenant.id,
+        action="tenant.create",
+        target_type="tenant",
+        target_id=str(tenant.id),
+        details={"slug": tenant.slug, "name": tenant.name},
     )
     session.commit()
     return TenantOut.model_validate(tenant)
 
 
 @router.patch("/tenants/{tenant_slug}")
-def rename_tenant(
-    body: TenantNameIn, tenant: TenantFromPath, admin: SuperAdmin, session: DbSession
+def update_tenant(
+    body: TenantPatchIn, tenant: TenantFromPath, admin: SuperAdmin, session: DbSession
 ) -> TenantOut:
-    """The slug stays, so links keep working."""
-    tenants.record_audit(
-        session,
-        actor_user_id=admin.id,
-        tenant_id=tenant.id,
-        action="tenant:rename",
-        target=f"{tenant.name} -> {body.name}",
-    )
-    tenant.name = body.name
-    session.commit()
+    changes = {
+        field: {"from": getattr(tenant, field), "to": value}
+        for field, value in (("name", body.name), ("status", body.status))
+        if value is not None and value != getattr(tenant, field)
+    }
+    if changes:
+        tenants.record_audit(
+            session,
+            actor_user_id=admin.id,
+            tenant_id=tenant.id,
+            action="tenant.update",
+            target_type="tenant",
+            target_id=str(tenant.id),
+            details=changes,
+        )
+        for field, change in changes.items():
+            setattr(tenant, field, change["to"])
+        session.commit()
     return TenantOut.model_validate(tenant)
 
 
-@router.delete("/tenants/{tenant_slug}", status_code=204)
-def delete_tenant(
-    tenant: TenantFromPath,
-    admin: SuperAdmin,
-    session: DbSession,
-    storage: Annotated[Storage, Depends(get_storage)],
-) -> None:
-    """Delete the tenant with its documents, questions, and memberships. Its members keep
-    their accounts."""
-    if holds_evals(session, tenant.id):
-        raise HTTPException(409, "This organization holds the eval data and can't be deleted.")
-    tenant_id = tenant.id
-    tenants.record_audit(
-        session,
-        actor_user_id=admin.id,
-        tenant_id=None,
-        action="tenant:delete",
-        target=f"{tenant.slug} ({tenant.name})",
-    )
-    rag.delete_tenant_queries(session, tenant_id)
-    documents.delete_tenant_documents(session, tenant_id)
-    indexes.delete_index_versions(session, tenant_id)
-    tenants.delete_tenant(session, tenant)
-    session.commit()
-    documents.delete_tenant_files(storage, tenant_id)
+# --- Members and invitations: the same as an org admin's, without disabling ---
 
 
 @router.get("/tenants/{tenant_slug}/members")
 def list_members(tenant: TenantFromPath, session: DbSession) -> list[MemberOut]:
-    return [
-        MemberOut(user_id=user.id, email=user.email, role=role)
-        for user, role in tenants.list_members(session, tenant.id)
-    ]
+    return members.list_members(session, tenant.id)
 
 
 @router.put("/tenants/{tenant_slug}/members/{user_id}")
-def set_member(
+def set_persona(
     user_id: UUID, body: MemberIn, tenant: TenantFromPath, admin: SuperAdmin, session: DbSession
 ) -> MemberOut:
-    user = tenants.get_user(session, user_id)
-    if user is None:
-        raise HTTPException(404, "This person doesn't exist.")
-    tenants.set_member(session, tenant_id=tenant.id, user_id=user.id, role=body.role)
-    tenants.record_audit(
-        session,
-        actor_user_id=admin.id,
-        tenant_id=tenant.id,
-        action="member:set",
-        target=f"{user.id} {body.role}",
+    """Make a member an org admin, for example when the organization has none left, or an
+    org admin a member."""
+    return members.change_persona(
+        session, tenant_id=tenant.id, user_id=user_id, persona=body.persona, actor_id=admin.id
     )
-    session.commit()
-    return MemberOut(user_id=user.id, email=user.email, role=body.role)
 
 
-@router.delete("/tenants/{tenant_slug}/members/{user_id}", status_code=204)
-def remove_member(
-    user_id: UUID, tenant: TenantFromPath, admin: SuperAdmin, session: DbSession
+@router.get("/tenants/{tenant_slug}/invitations")
+def list_invitations(tenant: TenantFromPath, session: DbSession) -> list[InvitationOut]:
+    """Invitations not yet accepted or cancelled, including expired ones."""
+    return members.list_invitations(session, tenant.id)
+
+
+@router.post("/tenants/{tenant_slug}/invitations", status_code=201)
+def create_invitation(
+    body: InvitationIn, tenant: TenantFromPath, admin: SuperAdmin, session: DbSession
+) -> InvitationOut:
+    """The person joins this organization when they first sign in with this email."""
+    return members.invite(session, tenant_id=tenant.id, body=body, actor_id=admin.id)
+
+
+@router.delete("/tenants/{tenant_slug}/invitations/{invitation_id}", status_code=204)
+def revoke_invitation(
+    invitation_id: UUID, tenant: TenantFromPath, admin: SuperAdmin, session: DbSession
 ) -> None:
-    if not tenants.remove_member(session, tenant_id=tenant.id, user_id=user_id):
-        raise HTTPException(404, "This person isn't a member.")
-    tenants.record_audit(
-        session,
-        actor_user_id=admin.id,
-        tenant_id=tenant.id,
-        action="member:remove",
-        target=str(user_id),
-    )
-    session.commit()
+    members.revoke(session, tenant_id=tenant.id, invitation_id=invitation_id, actor_id=admin.id)

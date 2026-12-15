@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
 from pydantic import ValidationError
 
-from app.auth.clerk import ClerkUnavailable, ClerkUsers, InvalidToken, TokenVerifier
+from app.auth.clerk import ClerkUnavailable, ClerkUsers, InvalidToken, Profile, TokenVerifier
 from app.config import ClerkSettings, Settings
 
 ISSUER = "https://example.clerk.accounts.dev"
@@ -96,15 +96,48 @@ def users_api(status: int, body: dict | None = None) -> ClerkUsers:
     return ClerkUsers("sk_test_x", transport=httpx2.MockTransport(handler))
 
 
-def test_primary_email() -> None:
+def test_profile_has_the_verified_primary_email() -> None:
+    verified = {"status": "verified"}
     addresses = [
-        {"id": "e1", "email_address": "old@example.com"},
-        {"id": "e2", "email_address": "main@example.com"},
+        {"id": "e1", "email_address": "old@example.com", "verification": verified},
+        {"id": "e2", "email_address": "Main@Example.com", "verification": verified},
     ]
-    user = {"primary_email_address_id": "e2", "email_addresses": addresses}
-    assert users_api(200, user).primary_email("user_1") == "main@example.com"
-    no_email = {"primary_email_address_id": None, "email_addresses": []}
-    assert users_api(200, no_email).primary_email("user_1") is None
+    user = {
+        "primary_email_address_id": "e2",
+        "email_addresses": addresses,
+        "first_name": "Ada",
+        "last_name": None,
+        "image_url": "https://img.example.com/a",
+    }
+    assert users_api(200, user).profile("user_1") == Profile(
+        email="main@example.com", name="Ada", avatar_url="https://img.example.com/a"
+    )
+
+
+@pytest.mark.parametrize(
+    "user",
+    [
+        {"primary_email_address_id": None, "email_addresses": []},
+        {
+            "primary_email_address_id": "e1",
+            "email_addresses": [
+                {"id": "e1", "email_address": "a@example.com", "verification": None}
+            ],
+        },
+        {
+            "primary_email_address_id": "e1",
+            "email_addresses": [
+                {
+                    "id": "e1",
+                    "email_address": "a@example.com",
+                    "verification": {"status": "unverified"},
+                }
+            ],
+        },
+    ],
+)
+def test_no_profile_without_a_verified_primary_email(user: dict) -> None:
+    assert users_api(200, user).profile("user_1") is None
 
 
 @pytest.mark.parametrize(
@@ -112,7 +145,7 @@ def test_primary_email() -> None:
 )
 def test_users_api_errors(status: int, error: type[Exception]) -> None:
     with pytest.raises(error):
-        users_api(status).primary_email("user_1")
+        users_api(status).profile("user_1")
 
 
 def settings(monkeypatch, publishable: str, secret: str = "sk_test_x") -> ClerkSettings:

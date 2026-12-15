@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import admin, documents, health, me, query
+from app.api import admin, documents, health, me, members, query
 from app.api.limits import LimitBodySize
 from app.config import get_clerk_settings, get_gemini_settings, get_settings
 from app.documents.uploads import MAX_UPLOAD_BYTES
@@ -32,4 +32,5 @@ app.include_router(health.router)
 app.include_router(me.router)
 app.include_router(documents.router)
 app.include_router(query.router)
+app.include_router(members.router)
 app.include_router(admin.router)

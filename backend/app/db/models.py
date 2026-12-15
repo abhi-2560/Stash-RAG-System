@@ -28,6 +28,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # Every embedding model we try must output this many dimensions.
 EMBEDDING_DIMENSIONS = 1024
+DOC_TYPES = ("pdf", "docx", "html", "md")
 
 
 class Base(DeclarativeBase):
@@ -48,55 +49,147 @@ class Base(DeclarativeBase):
 
 
 def uuid_pk() -> Mapped[UUID]:
-    return mapped_column(primary_key=True, server_default=func.gen_random_uuid())
+    return mapped_column(primary_key=True, server_default=func.uuidv7())
 
 
 def created_now() -> Mapped[datetime]:
     return mapped_column(server_default=func.now())
 
 
+def updated_now() -> Mapped[datetime]:
+    return mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+PERSONAS = ("super_admin", "org_admin", "org_member")
+ORG_PERSONAS = ("org_admin", "org_member")
+
+
+def one_of(column: str, values: tuple[str, ...]) -> str:
+    return f"{column} IN ({', '.join(repr(value) for value in values)})"
+
+
 # --- Platform and access ---
+# Tenants and users are never deleted: tenants are suspended, users disabled.
 
 
 class Tenant(Base):
     __tablename__ = "tenants"
+    __table_args__ = (
+        CheckConstraint(
+            "slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$' AND length(slug) <= 63", name="tenants_slug_check"
+        ),
+        CheckConstraint("length(name) BETWEEN 1 AND 200", name="tenants_name_check"),
+        CheckConstraint(one_of("status", ("active", "suspended")), name="tenants_status_check"),
+    )
 
     id: Mapped[UUID] = uuid_pk()
-    name: Mapped[str]
     slug: Mapped[str] = mapped_column(unique=True)
+    name: Mapped[str]
+    status: Mapped[str] = mapped_column(server_default="active")
+    # use_alter: tenants and users point at each other.
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", use_alter=True))
     created_at: Mapped[datetime] = created_now()
+    updated_at: Mapped[datetime] = updated_now()
 
 
 class User(Base):
+    """One person, in at most one tenant. Created when they accept an invitation; the super
+    admin's row comes from app/seed.py."""
+
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(one_of("persona", PERSONAS), name="users_persona_check"),
+        # Org users always have a tenant; the super admin never does.
+        CheckConstraint(
+            "(persona = 'super_admin') = (tenant_id IS NULL)", name="users_tenant_id_check"
+        ),
+        CheckConstraint(one_of("status", ("active", "disabled")), name="users_status_check"),
+        CheckConstraint(
+            "(status = 'disabled') = (disabled_at IS NOT NULL)", name="users_disabled_check"
+        ),
+        CheckConstraint("email = lower(email)", name="users_email_check"),
+        CheckConstraint("clerk_user_id LIKE 'user\\_%'", name="users_clerk_user_id_check"),
+        Index(
+            "one_super_admin",
+            "persona",
+            unique=True,
+            postgresql_where=text("persona = 'super_admin'"),
+        ),
+        Index(
+            "users_tenant_id_persona_idx",
+            "tenant_id",
+            "persona",
+            postgresql_where=text("status = 'active'"),
+        ),
+    )
 
     id: Mapped[UUID] = uuid_pk()
     clerk_user_id: Mapped[str] = mapped_column(unique=True)
-    email: Mapped[str]
-    # Platform-wide flag. Only app/seed.py may set it; never expose it through the API.
-    is_super_admin: Mapped[bool] = mapped_column(server_default=text("false"))
+    # Never changes: nobody leaves a tenant.
+    tenant_id: Mapped[UUID | None] = mapped_column(ForeignKey("tenants.id"))
+    # Only app/seed.py may write super_admin; no API accepts it.
+    persona: Mapped[str]
+    email: Mapped[str] = mapped_column(unique=True)
+    name: Mapped[str | None]
+    avatar_url: Mapped[str | None]
+    status: Mapped[str] = mapped_column(server_default="active")
+    disabled_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    disabled_at: Mapped[datetime | None]
+    last_seen_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = created_now()
+    updated_at: Mapped[datetime] = updated_now()
 
 
-class Membership(Base):
-    __tablename__ = "memberships"
+class Invitation(Base):
+    __tablename__ = "invitations"
     __table_args__ = (
-        CheckConstraint("role IN ('org_admin', 'user')", name="memberships_role_check"),
+        CheckConstraint(one_of("persona", ORG_PERSONAS), name="invitations_persona_check"),
+        CheckConstraint(
+            one_of("status", ("pending", "accepted", "revoked", "expired")),
+            name="invitations_status_check",
+        ),
+        CheckConstraint("email = lower(email)", name="invitations_email_check"),
+        # One open invitation per person. Global, because a person joins only one tenant.
+        Index(
+            "invitations_pending_email_key",
+            "email",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+        Index("invitations_tenant_id_created_at_idx", "tenant_id", text("created_at DESC")),
     )
 
-    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
-    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
-    role: Mapped[str]
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
+    email: Mapped[str]
+    persona: Mapped[str]
+    status: Mapped[str] = mapped_column(server_default="pending")
+    invited_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    clerk_invitation_id: Mapped[str | None]
+    expires_at: Mapped[datetime]
+    accepted_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    accepted_at: Mapped[datetime | None]
+    revoked_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = created_now()
+    updated_at: Mapped[datetime] = updated_now()
 
 
 class AuditLog(Base):
+    """Rows are only ever added."""
+
     __tablename__ = "audit_log"
+    __table_args__ = (
+        Index("audit_log_tenant_id_created_at_idx", "tenant_id", text("created_at DESC")),
+        Index("audit_log_actor_user_id_created_at_idx", "actor_user_id", text("created_at DESC")),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     actor_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     tenant_id: Mapped[UUID | None] = mapped_column(ForeignKey("tenants.id"))
     action: Mapped[str]
-    target: Mapped[str | None]
+    target_type: Mapped[str | None]
+    target_id: Mapped[str | None]
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = created_now()
 
 
@@ -108,27 +201,46 @@ class Document(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
         UniqueConstraint("tenant_id", "content_hash"),
+        CheckConstraint(one_of("doc_type", DOC_TYPES), name="documents_doc_type_check"),
+        CheckConstraint("size_bytes > 0", name="documents_size_bytes_check"),
         CheckConstraint(
-            "status IN ('pending', 'processing', 'ready', 'failed')",
+            one_of("status", ("pending", "processing", "ready", "failed")),
             name="documents_status_check",
+        ),
+        Index("documents_tenant_id_created_at_idx", "tenant_id", text("created_at DESC")),
+        Index(
+            "documents_unfinished_idx",
+            "created_at",
+            postgresql_where=text("status IN ('pending', 'processing')"),
         ),
     )
 
     id: Mapped[UUID] = uuid_pk()
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
+    # NULL only for documents the eval tooling loads.
     uploaded_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     title: Mapped[str]
+    original_filename: Mapped[str]
     doc_type: Mapped[str]
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    content_hash: Mapped[str]
     storage_path: Mapped[str]
     # Extracted text. Chunk and eval-evidence character offsets refer to this file.
     parsed_path: Mapped[str | None]
-    content_hash: Mapped[str]
+    page_count: Mapped[int | None]
     status: Mapped[str] = mapped_column(server_default="pending")
     error: Mapped[str | None]
+    attempts: Mapped[int] = mapped_column(server_default=text("0"))
+    processing_started_at: Mapped[datetime | None]
+    processed_at: Mapped[datetime | None]
     chunk_count: Mapped[int] = mapped_column(server_default=text("0"))
     # Once this document is ready, older ones with the same name and type are deleted.
     replace_older: Mapped[bool] = mapped_column(server_default=text("false"))
+    metadata_: Mapped[dict[str, Any]] = mapped_column(
+        "metadata", server_default=text("'{}'::jsonb")
+    )
     created_at: Mapped[datetime] = created_now()
+    updated_at: Mapped[datetime] = updated_now()
 
 
 class IndexVersion(Base):
@@ -138,6 +250,10 @@ class IndexVersion(Base):
     __tablename__ = "index_versions"
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
+        CheckConstraint("chunk_size > 0", name="index_versions_chunk_size_check"),
+        CheckConstraint(
+            "overlap >= 0 AND overlap < chunk_size", name="index_versions_overlap_check"
+        ),
         Index("one_active_index", "tenant_id", unique=True, postgresql_where=text("is_active")),
     )
 
@@ -148,6 +264,7 @@ class IndexVersion(Base):
     overlap: Mapped[int]
     embed_model: Mapped[str]
     is_active: Mapped[bool] = mapped_column(server_default=text("false"))
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = created_now()
 
 
@@ -163,6 +280,7 @@ class Chunk(Base):
             ["tenant_id", "index_version_id"],
             ["index_versions.tenant_id", "index_versions.id"],
         ),
+        CheckConstraint("char_start >= 0 AND char_end > char_start", name="chunks_span_check"),
         Index("chunks_tenant_id_document_id_idx", "tenant_id", "document_id"),
         Index("chunks_content_tsv_idx", "content_tsv", postgresql_using="gin"),
     )
@@ -189,19 +307,38 @@ class Chunk(Base):
 class Query(Base):
     __tablename__ = "queries"
     __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
         ForeignKeyConstraint(
             ["tenant_id", "index_version_id"],
             ["index_versions.tenant_id", "index_versions.id"],
         ),
+        CheckConstraint(
+            one_of("outcome", ("answered", "no_answer", "error")), name="queries_outcome_check"
+        ),
         Index("queries_tenant_id_created_at_idx", "tenant_id", text("created_at DESC")),
+        Index(
+            "queries_tenant_id_user_id_created_at_idx",
+            "tenant_id",
+            "user_id",
+            text("created_at DESC"),
+        ),
+        Index(
+            "queries_no_answer_idx",
+            "tenant_id",
+            text("created_at DESC"),
+            postgresql_where=text("outcome = 'no_answer'"),
+        ),
     )
 
     id: Mapped[UUID] = uuid_pk()
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
+    # May be the super admin's.
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     index_version_id: Mapped[int | None]
     question: Mapped[str]
     answer: Mapped[str | None]
+    outcome: Mapped[str]
+    error: Mapped[str | None]
     # Snapshot, so old answers stay readable after re-indexing deletes their chunks.
     citations: Mapped[list[dict[str, Any]]] = mapped_column(server_default=text("'[]'::jsonb"))
     model: Mapped[str]

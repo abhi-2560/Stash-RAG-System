@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from uuid import UUID
 
-from sqlalchemy import delete, select, tuple_
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from app.db.models import Query
@@ -124,7 +124,7 @@ def ask(
         index_version_id=index.version_id if index else None,
         question=question,
         answer=answer.text,
-        # Empty means the question was not answered.
+        outcome="answered" if answer.answered else "no_answer",
         citations=[asdict(citation) for citation in answer.citations],
         model=model,
         latency_ms=round((time.perf_counter() - started) * 1000),
@@ -152,11 +152,6 @@ def list_queries(
         )
         statement = statement.where(tuple_(Query.created_at, Query.id) < seen.scalar_subquery())
     return session.scalars(statement).all()
-
-
-def delete_tenant_queries(session: Session, tenant_id: UUID) -> None:
-    """Caller commits."""
-    session.execute(delete(Query).where(Query.tenant_id == tenant_id))
 
 
 def _citation(number: int, hit: Hit) -> Citation:

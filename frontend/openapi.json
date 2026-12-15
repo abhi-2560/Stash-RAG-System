@@ -33,7 +33,7 @@
           "me"
         ],
         "summary": "Get Me",
-        "description": "Who is signed in. No memberships means \"no access yet\", unless super admin.",
+        "description": "Who is signed in, and their tenant. Only the super admin has none.",
         "operationId": "get_me_me_get",
         "responses": {
           "200": {
@@ -517,35 +517,350 @@
         }
       }
     },
-    "/admin/users": {
+    "/tenants/{tenant_slug}/members": {
       "get": {
         "tags": [
-          "admin"
+          "members"
         ],
-        "summary": "List Users",
-        "description": "Everyone who has signed in, including people with no tenant yet.",
-        "operationId": "list_users_admin_users_get",
+        "summary": "Get Members",
+        "description": "Everyone in the organization, including disabled people.",
+        "operationId": "get_members_tenants__tenant_slug__members_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/UserOut"
-                  },
                   "type": "array",
-                  "title": "Response List Users Admin Users Get"
+                  "items": {
+                    "$ref": "#/components/schemas/MemberOut"
+                  },
+                  "title": "Response Get Members Tenants  Tenant Slug  Members Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
           }
-        },
+        }
+      }
+    },
+    "/tenants/{tenant_slug}/members/{user_id}": {
+      "put": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Set Persona",
+        "description": "Make a member an org admin, or an org admin a member. The last active org admin\ncan't be made a member.",
+        "operationId": "set_persona_tenants__tenant_slug__members__user_id__put",
         "security": [
           {
             "HTTPBearer": []
           }
-        ]
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tenants/{tenant_slug}/members/{user_id}/status": {
+      "put": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Set Status",
+        "description": "Disable someone, who loses access at once, or let them back in. Nobody can disable\nthemselves or the last active org admin.",
+        "operationId": "set_status_tenants__tenant_slug__members__user_id__status_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tenants/{tenant_slug}/invitations": {
+      "get": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Get Invitations",
+        "description": "Invitations not yet accepted or cancelled, including expired ones.",
+        "operationId": "get_invitations_tenants__tenant_slug__invitations_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InvitationOut"
+                  },
+                  "title": "Response Get Invitations Tenants  Tenant Slug  Invitations Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Create Invitation",
+        "description": "The person joins this organization when they first sign in with this email.",
+        "operationId": "create_invitation_tenants__tenant_slug__invitations_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tenants/{tenant_slug}/invitations/{invitation_id}": {
+      "delete": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Revoke Invitation",
+        "operationId": "revoke_invitation_tenants__tenant_slug__invitations__invitation_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "invitation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Invitation Id"
+            }
+          },
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/admin/tenants": {
@@ -627,9 +942,8 @@
         "tags": [
           "admin"
         ],
-        "summary": "Rename Tenant",
-        "description": "The slug stays, so links keep working.",
-        "operationId": "rename_tenant_admin_tenants__tenant_slug__patch",
+        "summary": "Update Tenant",
+        "operationId": "update_tenant_admin_tenants__tenant_slug__patch",
         "security": [
           {
             "HTTPBearer": []
@@ -651,7 +965,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TenantNameIn"
+                "$ref": "#/components/schemas/TenantPatchIn"
               }
             }
           }
@@ -666,45 +980,6 @@
                 }
               }
             }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "admin"
-        ],
-        "summary": "Delete Tenant",
-        "description": "Delete the tenant with its documents, questions, and memberships. Its members keep\ntheir accounts.",
-        "operationId": "delete_tenant_admin_tenants__tenant_slug__delete",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "tenant_slug",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Tenant Slug"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -775,8 +1050,9 @@
         "tags": [
           "admin"
         ],
-        "summary": "Set Member",
-        "operationId": "set_member_admin_tenants__tenant_slug__members__user_id__put",
+        "summary": "Set Persona",
+        "description": "Make a member an org admin, for example when the organization has none left, or an\norg admin a member.",
+        "operationId": "set_persona_admin_tenants__tenant_slug__members__user_id__put",
         "security": [
           {
             "HTTPBearer": []
@@ -835,13 +1111,16 @@
             }
           }
         }
-      },
-      "delete": {
+      }
+    },
+    "/admin/tenants/{tenant_slug}/invitations": {
+      "get": {
         "tags": [
           "admin"
         ],
-        "summary": "Remove Member",
-        "operationId": "remove_member_admin_tenants__tenant_slug__members__user_id__delete",
+        "summary": "List Invitations",
+        "description": "Invitations not yet accepted or cancelled, including expired ones.",
+        "operationId": "list_invitations_admin_tenants__tenant_slug__invitations_get",
         "security": [
           {
             "HTTPBearer": []
@@ -849,13 +1128,120 @@
         ],
         "parameters": [
           {
-            "name": "user_id",
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InvitationOut"
+                  },
+                  "title": "Response List Invitations Admin Tenants  Tenant Slug  Invitations Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Create Invitation",
+        "description": "The person joins this organization when they first sign in with this email.",
+        "operationId": "create_invitation_admin_tenants__tenant_slug__invitations_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/tenants/{tenant_slug}/invitations/{invitation_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Revoke Invitation",
+        "operationId": "revoke_invitation_admin_tenants__tenant_slug__invitations__invitation_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "invitation_id",
             "in": "path",
             "required": true,
             "schema": {
               "type": "string",
               "format": "uuid",
-              "title": "User Id"
+              "title": "Invitation Id"
             }
           },
           {
@@ -1026,6 +1412,77 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "InvitationIn": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "title": "Email"
+          },
+          "persona": {
+            "type": "string",
+            "enum": [
+              "org_admin",
+              "org_member"
+            ],
+            "title": "Persona"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email",
+          "persona"
+        ],
+        "title": "InvitationIn"
+      },
+      "InvitationOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "persona": {
+            "type": "string",
+            "enum": [
+              "org_admin",
+              "org_member"
+            ],
+            "title": "Persona"
+          },
+          "expired": {
+            "type": "boolean",
+            "title": "Expired"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expiresat"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "persona",
+          "expired",
+          "expiresAt",
+          "createdAt"
+        ],
+        "title": "InvitationOut"
+      },
       "MeOut": {
         "properties": {
           "id": {
@@ -1037,16 +1494,35 @@
             "type": "string",
             "title": "Email"
           },
-          "isSuperAdmin": {
-            "type": "boolean",
-            "title": "Issuperadmin"
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           },
-          "memberships": {
-            "items": {
-              "$ref": "#/components/schemas/MembershipOut"
-            },
-            "type": "array",
-            "title": "Memberships"
+          "persona": {
+            "type": "string",
+            "enum": [
+              "super_admin",
+              "org_admin",
+              "org_member"
+            ],
+            "title": "Persona"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TenantRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -1054,26 +1530,27 @@
         "required": [
           "id",
           "email",
-          "isSuperAdmin",
-          "memberships"
+          "name",
+          "persona",
+          "tenant"
         ],
         "title": "MeOut"
       },
       "MemberIn": {
         "properties": {
-          "role": {
+          "persona": {
             "type": "string",
             "enum": [
               "org_admin",
-              "user"
+              "org_member"
             ],
-            "title": "Role"
+            "title": "Persona"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "role"
+          "persona"
         ],
         "title": "MemberIn"
       },
@@ -1088,13 +1565,44 @@
             "type": "string",
             "title": "Email"
           },
-          "role": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "persona": {
             "type": "string",
             "enum": [
               "org_admin",
-              "user"
+              "org_member"
             ],
-            "title": "Role"
+            "title": "Persona"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "disabled"
+            ],
+            "title": "Status"
+          },
+          "lastSeenAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastseenat"
           }
         },
         "additionalProperties": false,
@@ -1102,39 +1610,12 @@
         "required": [
           "userId",
           "email",
-          "role"
+          "name",
+          "persona",
+          "status",
+          "lastSeenAt"
         ],
         "title": "MemberOut"
-      },
-      "MembershipOut": {
-        "properties": {
-          "tenantId": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Tenantid"
-          },
-          "tenantSlug": {
-            "type": "string",
-            "title": "Tenantslug"
-          },
-          "tenantName": {
-            "type": "string",
-            "title": "Tenantname"
-          },
-          "role": {
-            "type": "string",
-            "title": "Role"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "tenantId",
-          "tenantSlug",
-          "tenantName",
-          "role"
-        ],
-        "title": "MembershipOut"
       },
       "PastQueryOut": {
         "properties": {
@@ -1239,6 +1720,24 @@
         ],
         "title": "QueryOut"
       },
+      "StatusIn": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "disabled"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "StatusIn"
+      },
       "TenantIn": {
         "properties": {
           "slug": {
@@ -1262,22 +1761,6 @@
         ],
         "title": "TenantIn"
       },
-      "TenantNameIn": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Name"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "name"
-        ],
-        "title": "TenantNameIn"
-      },
       "TenantOut": {
         "properties": {
           "id": {
@@ -1292,6 +1775,14 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended"
+            ],
+            "title": "Status"
           }
         },
         "additionalProperties": false,
@@ -1299,39 +1790,80 @@
         "required": [
           "id",
           "slug",
-          "name"
+          "name",
+          "status"
         ],
         "title": "TenantOut"
       },
-      "UserOut": {
+      "TenantPatchIn": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "suspended"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TenantPatchIn",
+        "description": "Rename, suspend, or make active again. The slug never changes, so links keep\nworking."
+      },
+      "TenantRef": {
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid",
             "title": "Id"
           },
-          "email": {
+          "slug": {
             "type": "string",
-            "title": "Email"
+            "title": "Slug"
           },
-          "isSuperAdmin": {
-            "type": "boolean",
-            "title": "Issuperadmin"
+          "name": {
+            "type": "string",
+            "title": "Name"
           },
-          "tenantCount": {
-            "type": "integer",
-            "title": "Tenantcount"
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended"
+            ],
+            "title": "Status"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "id",
-          "email",
-          "isSuperAdmin",
-          "tenantCount"
+          "slug",
+          "name",
+          "status"
         ],
-        "title": "UserOut"
+        "title": "TenantRef"
       },
       "ValidationError": {
         "properties": {

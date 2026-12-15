@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import Document
 from app.documents.uploads import check_upload
-from app.providers.storage import Storage, document_dir, tenant_dir
+from app.providers.storage import Storage, document_dir
 
 # What to do when another document already has the new one's name and type.
 SameName = Literal["reject", "replace", "keep"]
@@ -27,6 +27,11 @@ class NameTaken(Exception):
 
 class NotFailed(Exception):
     """Only failed documents can be retried."""
+
+
+def original_filename(filename: str) -> str:
+    """The name without any folders a browser or client sent along."""
+    return filename.replace("\\", "/").rsplit("/", 1)[-1][:255]
 
 
 def list_documents(session: Session, *, tenant_id: UUID) -> Sequence[Document]:
@@ -89,7 +94,9 @@ def add_document(
         tenant_id=tenant_id,
         uploaded_by=user_id,
         title=title,
+        original_filename=original_filename(filename),
         doc_type=doc_type,
+        size_bytes=len(data),
         storage_path=f"{folder}/original.{doc_type}",
         content_hash=content_hash,
         # A corrected version of a file that failed needs no question.
@@ -150,15 +157,6 @@ def delete_replaced(session: Session, document: Document) -> list[UUID]:
             .returning(Document.id)
         )
     )
-
-
-def delete_tenant_documents(session: Session, tenant_id: UUID) -> None:
-    """Chunks go with the rows. The caller commits, then calls delete_tenant_files."""
-    session.execute(delete(Document).where(Document.tenant_id == tenant_id))
-
-
-def delete_tenant_files(storage: Storage, tenant_id: UUID) -> None:
-    storage.delete_dir(tenant_dir(tenant_id))
 
 
 def delete_document(

@@ -8,19 +8,14 @@ export const keys = {
   documents: (slug: string) => ["documents", slug] as const,
   history: (slug: string) => ["history", slug] as const,
   tenants: ["admin", "tenants"] as const,
-  users: ["admin", "users"] as const,
-  members: (slug: string) => ["admin", "members", slug] as const,
+  members: (slug: string) => ["members", slug] as const,
+  invitations: (slug: string) => ["invitations", slug] as const,
 };
 
-/** With waitForAccess, keeps asking until the person has been added to an organization. */
-export function useMe({ waitForAccess = false } = {}) {
+/** Who is signed in. People without an invitation get a 403 here. */
+export function useMe() {
   const api = useApi();
-  return useQuery({
-    queryKey: keys.me,
-    queryFn: () => unwrap(api.GET("/me")),
-    refetchInterval: ({ state: { data } }) =>
-      waitForAccess && data && !data.isSuperAdmin && data.memberships.length === 0 ? 5_000 : false,
-  });
+  return useQuery({ queryKey: keys.me, queryFn: () => unwrap(api.GET("/me")) });
 }
 
 export function useDocuments(slug: string) {
@@ -70,26 +65,37 @@ export function useTenants(enabled = true) {
   });
 }
 
-export function useUsers() {
-  const api = useApi();
-  return useQuery({
-    queryKey: keys.users,
-    queryFn: () => unwrap(api.GET("/admin/users")),
-    // So that people who just signed up appear without a reload.
-    refetchInterval: 10_000,
-    refetchOnWindowFocus: "always",
-  });
-}
+/** Where an organization's people are managed from: the super admin's Admin page, or the
+ * organization's own Members page, by an org admin. */
+export type PeopleScope = { slug: string; by: "super_admin" | "org_admin" };
 
-export function useMembers(slug: string) {
+export function useMembers({ slug, by }: PeopleScope) {
   const api = useApi();
+  const params = { params: { path: { tenant_slug: slug } } };
   return useQuery({
     queryKey: keys.members(slug),
     queryFn: () =>
       unwrap(
-        api.GET("/admin/tenants/{tenant_slug}/members", {
-          params: { path: { tenant_slug: slug } },
-        }),
+        by === "super_admin"
+          ? api.GET("/admin/tenants/{tenant_slug}/members", params)
+          : api.GET("/tenants/{tenant_slug}/members", params),
       ),
+  });
+}
+
+export function useInvitations({ slug, by }: PeopleScope) {
+  const api = useApi();
+  const params = { params: { path: { tenant_slug: slug } } };
+  return useQuery({
+    queryKey: keys.invitations(slug),
+    queryFn: () =>
+      unwrap(
+        by === "super_admin"
+          ? api.GET("/admin/tenants/{tenant_slug}/invitations", params)
+          : api.GET("/tenants/{tenant_slug}/invitations", params),
+      ),
+    // So that accepted invitations disappear without a reload.
+    refetchInterval: 10_000,
+    refetchOnWindowFocus: "always",
   });
 }

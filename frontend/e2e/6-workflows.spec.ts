@@ -3,7 +3,7 @@ import { ask, callApi, dialog, documentsLoaded, row } from "./app";
 import { API_URL } from "./environment";
 import { signedIn, testUser } from "./users";
 
-// Runs in an organization of its own, created first and deleted last.
+// Runs in an organization of its own, created first and suspended last.
 test.describe.configure({ mode: "serial" });
 test.use({ storageState: signedIn("owner") });
 
@@ -33,36 +33,32 @@ async function onlyReady(page: Page, title: string) {
   }).toPass({ timeout: 40_000 });
 }
 
-test("someone waiting is let in without a reload on either side", async ({ page, browser }) => {
+test("creating an organization, and inviting someone who never comes", async ({ page }) => {
   await page.goto("/admin");
   await page.getByLabel("New organization").fill("Workflows");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByRole("heading", { name: "Workflows" })).toBeVisible();
 
-  const { email } = testUser("member");
-  const context = await browser.newContext({ storageState: signedIn("member") });
-  const member = await context.newPage();
-  await member.goto("/");
-  await expect(member.getByRole("heading", { name: "You don't have access yet" })).toBeVisible();
+  const email = "raglab-e2e-nobody+clerk_test@example.com";
+  const invitations = page.getByRole("region", { name: "Invitations" });
+  await page.getByLabel("Email to invite").fill(email);
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
+  await expect(invitations.getByRole("listitem")).toContainText(email);
+  await page.getByRole("button", { name: `Cancel the invitation for ${email}` }).click();
+  await expect(invitations.getByRole("listitem")).toHaveCount(0);
 
-  const waiting = page.getByRole("region", { name: "Waiting for access" });
-  await waiting.getByRole("button", { name: `Add ${email} to an organization` }).click();
-  await page.getByRole("menuitem", { name: "Workflows" }).click();
-  await expect(page.getByRole("combobox", { name: `Role of ${email}` })).toHaveText("User");
-  await expect(waiting).toBeHidden();
-  await expect(member).toHaveURL(`/t/${SLUG}/chat`);
-  await context.close();
+  await page.getByLabel("Email to invite").fill(testUser("member").email);
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
+  await expect(page.getByText("This person already has an account.")).toBeVisible();
 });
 
-test("removing a member asks first", async ({ page }) => {
-  const { email } = testUser("member");
+test("suspending asks first", async ({ page }) => {
   await page.goto("/admin");
   await page.getByRole("button", { name: "Workflows", exact: true }).click();
-  const role = page.getByRole("combobox", { name: `Role of ${email}` });
-  await page.getByRole("button", { name: `Remove ${email}` }).click();
-  await dialog(page).getByRole("button", { name: "Keep member" }).click();
+  await page.getByRole("button", { name: "Suspend Workflows" }).click();
+  await dialog(page).getByRole("button", { name: "Keep it active" }).click();
   await expect(dialog(page)).toBeHidden();
-  await expect(role).toBeVisible();
+  await expect(page.getByRole("button", { name: "Suspend Workflows" })).toBeVisible();
 });
 
 test("asking waits for something to search", async ({ page }) => {
@@ -253,7 +249,7 @@ test("files dropped anywhere during an upload are added, and leaving asks", asyn
   await expect(row(page, "late")).toBeVisible();
 });
 
-test("renaming and deleting an organization", async ({ page }) => {
+test("renaming and suspending an organization", async ({ page }) => {
   await page.goto("/admin");
   await page.getByRole("button", { name: "Workflows", exact: true }).click();
   await page.getByRole("button", { name: "Rename Workflows" }).click();
@@ -262,13 +258,11 @@ test("renaming and deleting an organization", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Renamed" })).toBeVisible();
   await expect(page.getByText(`/t/${SLUG}`)).toBeVisible(); // links keep working
 
-  await page.getByRole("button", { name: "Delete Renamed" }).click();
-  const confirm = dialog(page).getByRole("button", { name: "Delete organization" });
-  await expect(confirm).toBeDisabled();
-  await page.getByLabel("Type the name to confirm").fill("Renamed");
-  await confirm.click();
+  await page.getByRole("button", { name: "Suspend Renamed" }).click();
+  await dialog(page).getByRole("button", { name: "Suspend organization" }).click();
   await expect(dialog(page)).toBeHidden();
-  await expect(page.getByRole("button", { name: "Renamed", exact: true })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Renamed · suspended" })).toBeVisible();
+  // Nothing is deleted, and the super admin can still look inside.
   await page.goto(DOCUMENTS);
-  await expect(page.getByText("This organization doesn't exist.")).toBeVisible();
+  await documentsLoaded(page);
 });

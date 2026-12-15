@@ -30,7 +30,7 @@ export interface paths {
         };
         /**
          * Get Me
-         * @description Who is signed in. No memberships means "no access yet", unless super admin.
+         * @description Who is signed in, and their tenant. Only the super admin has none.
          */
         get: operations["get_me_me_get"];
         put?: never;
@@ -167,7 +167,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/users": {
+    "/tenants/{tenant_slug}/members": {
         parameters: {
             query?: never;
             header?: never;
@@ -175,13 +175,96 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List Users
-         * @description Everyone who has signed in, including people with no tenant yet.
+         * Get Members
+         * @description Everyone in the organization, including disabled people.
          */
-        get: operations["list_users_admin_users_get"];
+        get: operations["get_members_tenants__tenant_slug__members_get"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_slug}/members/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Persona
+         * @description Make a member an org admin, or an org admin a member. The last active org admin
+         *     can't be made a member.
+         */
+        put: operations["set_persona_tenants__tenant_slug__members__user_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_slug}/members/{user_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Status
+         * @description Disable someone, who loses access at once, or let them back in. Nobody can disable
+         *     themselves or the last active org admin.
+         */
+        put: operations["set_status_tenants__tenant_slug__members__user_id__status_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_slug}/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Invitations
+         * @description Invitations not yet accepted or cancelled, including expired ones.
+         */
+        get: operations["get_invitations_tenants__tenant_slug__invitations_get"];
+        put?: never;
+        /**
+         * Create Invitation
+         * @description The person joins this organization when they first sign in with this email.
+         */
+        post: operations["create_invitation_tenants__tenant_slug__invitations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_slug}/invitations/{invitation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Invitation */
+        delete: operations["revoke_invitation_tenants__tenant_slug__invitations__invitation_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -215,19 +298,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /**
-         * Delete Tenant
-         * @description Delete the tenant with its documents, questions, and memberships. Its members keep
-         *     their accounts.
-         */
-        delete: operations["delete_tenant_admin_tenants__tenant_slug__delete"];
+        delete?: never;
         options?: never;
         head?: never;
-        /**
-         * Rename Tenant
-         * @description The slug stays, so links keep working.
-         */
-        patch: operations["rename_tenant_admin_tenants__tenant_slug__patch"];
+        /** Update Tenant */
+        patch: operations["update_tenant_admin_tenants__tenant_slug__patch"];
         trace?: never;
     };
     "/admin/tenants/{tenant_slug}/members": {
@@ -255,11 +330,55 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Set Member */
-        put: operations["set_member_admin_tenants__tenant_slug__members__user_id__put"];
+        /**
+         * Set Persona
+         * @description Make a member an org admin, for example when the organization has none left, or an
+         *     org admin a member.
+         */
+        put: operations["set_persona_admin_tenants__tenant_slug__members__user_id__put"];
         post?: never;
-        /** Remove Member */
-        delete: operations["remove_member_admin_tenants__tenant_slug__members__user_id__delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/tenants/{tenant_slug}/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Invitations
+         * @description Invitations not yet accepted or cancelled, including expired ones.
+         */
+        get: operations["list_invitations_admin_tenants__tenant_slug__invitations_get"];
+        put?: never;
+        /**
+         * Create Invitation
+         * @description The person joins this organization when they first sign in with this email.
+         */
+        post: operations["create_invitation_admin_tenants__tenant_slug__invitations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/tenants/{tenant_slug}/invitations/{invitation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Invitation */
+        delete: operations["revoke_invitation_admin_tenants__tenant_slug__invitations__invitation_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -329,6 +448,43 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** InvitationIn */
+        InvitationIn: {
+            /** Email */
+            email: string;
+            /**
+             * Persona
+             * @enum {string}
+             */
+            persona: "org_admin" | "org_member";
+        };
+        /** InvitationOut */
+        InvitationOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /**
+             * Persona
+             * @enum {string}
+             */
+            persona: "org_admin" | "org_member";
+            /** Expired */
+            expired: boolean;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+        };
         /** MeOut */
         MeOut: {
             /**
@@ -338,18 +494,22 @@ export interface components {
             id: string;
             /** Email */
             email: string;
-            /** Issuperadmin */
-            isSuperAdmin: boolean;
-            /** Memberships */
-            memberships: components["schemas"]["MembershipOut"][];
+            /** Name */
+            name: string | null;
+            /**
+             * Persona
+             * @enum {string}
+             */
+            persona: "super_admin" | "org_admin" | "org_member";
+            tenant: components["schemas"]["TenantRef"] | null;
         };
         /** MemberIn */
         MemberIn: {
             /**
-             * Role
+             * Persona
              * @enum {string}
              */
-            role: "org_admin" | "user";
+            persona: "org_admin" | "org_member";
         };
         /** MemberOut */
         MemberOut: {
@@ -360,25 +520,20 @@ export interface components {
             userId: string;
             /** Email */
             email: string;
+            /** Name */
+            name: string | null;
             /**
-             * Role
+             * Persona
              * @enum {string}
              */
-            role: "org_admin" | "user";
-        };
-        /** MembershipOut */
-        MembershipOut: {
+            persona: "org_admin" | "org_member";
             /**
-             * Tenantid
-             * Format: uuid
+             * Status
+             * @enum {string}
              */
-            tenantId: string;
-            /** Tenantslug */
-            tenantSlug: string;
-            /** Tenantname */
-            tenantName: string;
-            /** Role */
-            role: string;
+            status: "active" | "disabled";
+            /** Lastseenat */
+            lastSeenAt: string | null;
         };
         /** PastQueryOut */
         PastQueryOut: {
@@ -424,15 +579,18 @@ export interface components {
             /** Latencyms */
             latencyMs: number;
         };
+        /** StatusIn */
+        StatusIn: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "disabled";
+        };
         /** TenantIn */
         TenantIn: {
             /** Slug */
             slug: string;
-            /** Name */
-            name: string;
-        };
-        /** TenantNameIn */
-        TenantNameIn: {
             /** Name */
             name: string;
         };
@@ -447,20 +605,39 @@ export interface components {
             slug: string;
             /** Name */
             name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "suspended";
         };
-        /** UserOut */
-        UserOut: {
+        /**
+         * TenantPatchIn
+         * @description Rename, suspend, or make active again. The slug never changes, so links keep
+         *     working.
+         */
+        TenantPatchIn: {
+            /** Name */
+            name?: string | null;
+            /** Status */
+            status?: ("active" | "suspended") | null;
+        };
+        /** TenantRef */
+        TenantRef: {
             /**
              * Id
              * Format: uuid
              */
             id: string;
-            /** Email */
-            email: string;
-            /** Issuperadmin */
-            isSuperAdmin: boolean;
-            /** Tenantcount */
-            tenantCount: number;
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "suspended";
         };
         /** ValidationError */
         ValidationError: {
@@ -787,11 +964,13 @@ export interface operations {
             };
         };
     };
-    list_users_admin_users_get: {
+    get_members_tenants__tenant_slug__members_get: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                tenant_slug: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -802,7 +981,184 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UserOut"][];
+                    "application/json": components["schemas"]["MemberOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_persona_tenants__tenant_slug__members__user_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_status_tenants__tenant_slug__members__user_id__status_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_invitations_tenants__tenant_slug__invitations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_invitation_tenants__tenant_slug__invitations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_invitation_tenants__tenant_slug__invitations__invitation_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invitation_id: string;
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -860,36 +1216,7 @@ export interface operations {
             };
         };
     };
-    delete_tenant_admin_tenants__tenant_slug__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tenant_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    rename_tenant_admin_tenants__tenant_slug__patch: {
+    update_tenant_admin_tenants__tenant_slug__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -900,7 +1227,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TenantNameIn"];
+                "application/json": components["schemas"]["TenantPatchIn"];
             };
         };
         responses: {
@@ -955,7 +1282,7 @@ export interface operations {
             };
         };
     };
-    set_member_admin_tenants__tenant_slug__members__user_id__put: {
+    set_persona_admin_tenants__tenant_slug__members__user_id__put: {
         parameters: {
             query?: never;
             header?: never;
@@ -991,12 +1318,78 @@ export interface operations {
             };
         };
     };
-    remove_member_admin_tenants__tenant_slug__members__user_id__delete: {
+    list_invitations_admin_tenants__tenant_slug__invitations_get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                user_id: string;
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_invitation_admin_tenants__tenant_slug__invitations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_invitation_admin_tenants__tenant_slug__invitations__invitation_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invitation_id: string;
                 tenant_slug: string;
             };
             cookie?: never;

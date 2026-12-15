@@ -1,22 +1,25 @@
 """Who can reach what through the API."""
 
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from conftest import as_user
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import AuditLog, Chunk, Document, EvalDataset, Membership, Query, Tenant, User
-from app.documents.indexes import ensure_active_index
+from app.auth.dependencies import NO_INVITATION
+from app.db.models import AuditLog, Invitation, User
 from app.main import app
 from app.tenants import service as tenants
 
 
 def audit(session: Session) -> list[tuple[str, str | None]]:
     session.rollback()  # only what the routes committed counts
-    return [(r.action, r.target) for r in session.scalars(select(AuditLog).order_by(AuditLog.id))]
+    return [
+        (r.action, r.target_id) for r in session.scalars(select(AuditLog).order_by(AuditLog.id))
+    ]
 
 
 def api_routes() -> list[tuple[str, str]]:
@@ -27,8 +30,21 @@ def api_routes() -> list[tuple[str, str]]:
 
 
 def fill(path: str, slug: str = "a") -> str:
-    values = {"tenant_slug": slug, "document_id": uuid4(), "user_id": uuid4()}
+    values = {
+        "tenant_slug": slug,
+        "document_id": uuid4(),
+        "user_id": uuid4(),
+        "invitation_id": uuid4(),
+    }
     return path.format(**values)
+
+
+def invite(session: Session, tenant, email: str, persona: str = "org_member", by=None):
+    invitation = tenants.create_invitation(
+        session, tenant_id=tenant.id, email=email, persona=persona, invited_by=by.id
+    )
+    session.commit()
+    return invitation
 
 
 # --- Signing in ---
@@ -43,19 +59,44 @@ def test_every_route_except_health_requires_a_token(client: TestClient, world) -
             assert response.status_code == 401, (method, path, headers)
 
 
-def test_first_sign_in_creates_an_ordinary_user_once(client: TestClient, session: Session) -> None:
+def test_sign_in_without_an_invitation_creates_no_user(client, session, world) -> None:
+    response = client.get("/me", headers=as_user("stranger"))
+    assert (response.status_code, response.json()["detail"]) == (403, NO_INVITATION)
+    assert tenants.get_user_by_clerk_id(session, "user_stranger") is None
+
+
+def test_first_sign_in_accepts_the_invitation_once(client, session, world) -> None:
+    invitation = invite(session, world.a, "User_New@Example.com", by=world.owner)
+    assert invitation.email == "user_new@example.com"
     for _ in range(2):
         body = client.get("/me", headers=as_user("new")).json()
-        assert body["email"] == "user_new@example.com"
-        assert body["isSuperAdmin"] is False
-        assert body["memberships"] == []
-    assert len(session.scalars(select(User)).all()) == 1
+        assert body == {
+            "id": body["id"],
+            "email": "user_new@example.com",
+            "name": "New",
+            "persona": "org_member",
+            "tenant": {"id": str(world.a.id), "slug": "a", "name": "A", "status": "active"},
+        }
+    session.rollback()
+    user = tenants.get_user_by_clerk_id(session, "user_new")
+    session.refresh(invitation)
+    assert (invitation.status, invitation.accepted_by) == ("accepted", user.id)
+    assert user.last_seen_at is not None
+    assert client.get("/tenants/a/documents", headers=as_user("new")).status_code == 200
+    assert client.get("/tenants/b/documents", headers=as_user("new")).status_code == 403
+    assert audit(session) == [("invitation.accept", str(invitation.id))]
 
 
-def test_simultaneous_first_sign_ins_share_one_user(session: Session) -> None:
-    first = tenants.create_user(session, clerk_user_id="user_x", email="x@example.com")
-    second = tenants.create_user(session, clerk_user_id="user_x", email="x@example.com")
-    assert first.id == second.id
+@pytest.mark.parametrize("change", ["expired", "revoked"])
+def test_closed_invitations_are_not_accepted(client, session, world, change) -> None:
+    invitation = invite(session, world.a, "user_new@example.com", by=world.owner)
+    if change == "expired":
+        invitation.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    else:
+        tenants.revoke_invitation(session, tenant_id=world.a.id, invitation_id=invitation.id)
+    session.commit()
+    assert client.get("/me", headers=as_user("new")).status_code == 403
+    assert tenants.get_user_by_clerk_id(session, "user_new") is None
 
 
 @pytest.mark.parametrize(
@@ -68,11 +109,24 @@ def test_failed_sign_in_creates_no_user(client, session, token, status) -> None:
     assert session.scalars(select(User)).all() == []
 
 
-def test_me_lists_own_memberships(client: TestClient, world) -> None:
-    body = client.get("/me", headers=as_user("admin_a")).json()
-    assert body["memberships"] == [
-        {"tenantId": str(world.a.id), "tenantSlug": "a", "tenantName": "A", "role": "org_admin"}
-    ]
+def test_me(client: TestClient, world) -> None:
+    admin = client.get("/me", headers=as_user("admin_a")).json()
+    assert (admin["persona"], admin["tenant"]["slug"]) == ("org_admin", "a")
+    owner = client.get("/me", headers=as_user("owner")).json()
+    assert (owner["persona"], owner["tenant"]) == ("super_admin", None)
+
+
+def test_disabled_user_is_refused_everywhere(client, session, world) -> None:
+    world.member_a.status = "disabled"
+    world.member_a.disabled_at = datetime.now(UTC)
+    world.member_a.disabled_by = world.admin_a.id
+    session.commit()
+    for path in ("/me", "/tenants/a/documents"):
+        response = client.get(path, headers=as_user("member_a"))
+        assert (response.status_code, response.json()["detail"]) == (
+            403,
+            "Your account has been disabled.",
+        )
 
 
 # --- Inside a tenant ---
@@ -92,28 +146,36 @@ def test_members_see_only_their_tenants_documents(client, session, world, name) 
     assert audit(session) == []
 
 
-def test_no_membership_means_no_access(client: TestClient, world) -> None:
-    existing = client.get("/tenants/a/documents", headers=as_user("outsider"))
-    missing = client.get("/tenants/nope/documents", headers=as_user("outsider"))
+def test_another_tenants_user_gets_no_access(client: TestClient, world) -> None:
+    existing = client.get("/tenants/a/documents", headers=as_user("member_b"))
+    missing = client.get("/tenants/nope/documents", headers=as_user("member_b"))
     assert existing.status_code == missing.status_code == 403
     assert existing.json() == missing.json()
 
 
-def test_removed_member_loses_access_immediately(client: TestClient, world) -> None:
-    url = f"/admin/tenants/a/members/{world.member_a.id}"
-    assert client.get("/tenants/a/documents", headers=as_user("member_a")).status_code == 200
-    assert client.delete(url, headers=as_user("owner")).status_code == 204
-    assert client.get("/tenants/a/documents", headers=as_user("member_a")).status_code == 403
-    assert client.delete(url, headers=as_user("owner")).status_code == 404
-
-
-def test_every_tenant_route_rejects_outsiders(client: TestClient, world) -> None:
+def test_every_tenant_route_rejects_other_tenants_users(client: TestClient, world) -> None:
     """A new /tenants/... route that forgets require_tenant fails here."""
     routes = [(m, p) for m, p in api_routes() if p.startswith("/tenants/")]
     assert len(routes) >= 2
     for method, path in routes:
-        response = client.request(method, fill(path), headers=as_user("outsider"))
+        response = client.request(method, fill(path), headers=as_user("member_b"))
         assert response.status_code == 403, (method, path)
+
+
+def test_suspended_tenant_shuts_out_its_users_but_not_the_super_admin(
+    client, session, world
+) -> None:
+    world.a.status = "suspended"
+    session.commit()
+    for name in ("admin_a", "member_a"):
+        response = client.get("/tenants/a/documents", headers=as_user(name))
+        assert (response.status_code, response.json()["detail"]) == (
+            403,
+            "This organization is suspended.",
+        )
+        assert client.get("/me", headers=as_user(name)).json()["tenant"]["status"] == "suspended"
+    assert client.get("/tenants/a/documents", headers=as_user("owner")).status_code == 200
+    assert client.get("/tenants/b/documents", headers=as_user("member_b")).status_code == 200
 
 
 # --- Super admin ---
@@ -126,15 +188,15 @@ def test_super_admin_enters_a_named_tenant_and_is_audited(client, session, world
     assert wrong.status_code == 404
     assert client.get("/tenants/nope/documents", headers=as_user("owner")).status_code == 404
     assert audit(session) == [
-        ("documents:read", "GET /tenants/b/documents"),
-        ("documents:read", f"GET /tenants/b/documents/{world.doc_a.id}"),
+        ("tenant.enter", "GET /tenants/b/documents"),
+        ("tenant.enter", f"GET /tenants/b/documents/{world.doc_a.id}"),
     ]
 
 
-@pytest.mark.parametrize("name", ["admin_a", "member_a", "outsider"])
+@pytest.mark.parametrize("name", ["admin_a", "member_a", "member_b"])
 def test_admin_routes_reject_everyone_else(client, session, world, name) -> None:
     routes = [(m, p) for m, p in api_routes() if p.startswith("/admin")]
-    assert len(routes) >= 6
+    assert len(routes) >= 8
     for method, path in routes:
         for slug in ("a", "nope"):
             response = client.request(method, fill(path, slug), headers=as_user(name))
@@ -142,32 +204,110 @@ def test_admin_routes_reject_everyone_else(client, session, world, name) -> None
     assert audit(session) == []
 
 
-def test_super_admin_manages_tenants_and_members(client, session, world) -> None:
+def test_only_documents_and_invitations_can_be_deleted() -> None:
+    deletes = sorted(path for method, path in api_routes() if method == "DELETE")
+    assert deletes == [
+        "/admin/tenants/{tenant_slug}/invitations/{invitation_id}",
+        "/tenants/{tenant_slug}/documents/{document_id}",
+        "/tenants/{tenant_slug}/invitations/{invitation_id}",
+    ]
+
+
+def test_creating_a_tenant_and_inviting_its_first_admin(client, session, world) -> None:
     owner = as_user("owner")
     created = client.post("/admin/tenants", json={"slug": "new-co", "name": "New"}, headers=owner)
-    assert created.status_code == 201
+    assert (created.status_code, created.json()["status"]) == (201, "active")
     again = client.post("/admin/tenants", json={"slug": "new-co", "name": "New"}, headers=owner)
     assert again.status_code == 409
 
-    url = f"/admin/tenants/new-co/members/{world.outsider.id}"
-    for role in ("user", "org_admin"):
-        assert client.put(url, json={"role": role}, headers=owner).json()["role"] == role
-    members = client.get("/admin/tenants/new-co/members", headers=owner).json()
-    assert [(m["email"], m["role"]) for m in members] == [("outsider@example.com", "org_admin")]
-    assert client.get("/tenants/new-co/documents", headers=as_user("outsider")).json() == []
+    url = "/admin/tenants/new-co/invitations"
+    body = {"email": "User_Boss@Example.com", "persona": "org_admin"}
+    response = client.post(url, json=body, headers=owner)
+    assert response.status_code == 201
+    invitation = response.json()
+    assert (invitation["email"], invitation["expired"]) == ("user_boss@example.com", False)
+    assert [i["id"] for i in client.get(url, headers=owner).json()] == [invitation["id"]]
 
-    missing_user = f"/admin/tenants/new-co/members/{uuid4()}"
-    assert client.put(missing_user, json={"role": "user"}, headers=owner).status_code == 404
-    assert [action for action, _ in audit(session)] == ["tenant:create", "member:set", "member:set"]
-    users = {u["email"]: u["tenantCount"] for u in client.get("/admin/users", headers=owner).json()}
-    assert users == {
-        "admin_a@example.com": 1,
-        "member_a@example.com": 1,
-        "member_b@example.com": 1,
-        "outsider@example.com": 1,  # added above
-        "owner@example.com": 0,
-    }
+    me = client.get("/me", headers=as_user("boss")).json()
+    assert (me["persona"], me["tenant"]["slug"]) == ("org_admin", "new-co")
+    assert client.get("/tenants/new-co/documents", headers=as_user("boss")).json() == []
+    assert client.get(url, headers=owner).json() == []
+    members = client.get("/admin/tenants/new-co/members", headers=owner).json()
+    assert [(m["email"], m["persona"], m["status"]) for m in members] == [
+        ("user_boss@example.com", "org_admin", "active")
+    ]
+    assert [action for action, _ in audit(session)] == [
+        "tenant.create",
+        "invitation.create",
+        "invitation.accept",
+    ]
     assert len(client.get("/admin/tenants", headers=owner).json()) == 3
+
+
+def test_invitations_are_refused_for_people_who_have_an_account_or_an_invitation(
+    client, session, world
+) -> None:
+    owner = as_user("owner")
+
+    def post(slug: str, email: str) -> int:
+        body = {"email": email, "persona": "org_member"}
+        return client.post(f"/admin/tenants/{slug}/invitations", json=body, headers=owner)
+
+    for email in ("member_a@example.com", "Owner@example.com"):
+        response = post("b", email)
+        assert (response.status_code, response.json()["detail"]) == (
+            409,
+            "This person already has an account.",
+        )
+    assert post("a", "x@example.com").status_code == 201
+    for slug in ("a", "b"):  # one open invitation per person, across tenants
+        response = post(slug, "x@example.com")
+        assert (response.status_code, response.json()["detail"]) == (
+            409,
+            "This person already has an open invitation.",
+        )
+
+
+def test_an_expired_invitation_can_be_replaced(client, session, world) -> None:
+    owner, url = as_user("owner"), "/admin/tenants/a/invitations"
+    old = invite(session, world.a, "x@example.com", by=world.owner)
+    old.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    session.commit()
+    assert [i["expired"] for i in client.get(url, headers=owner).json()] == [True]
+
+    body = {"email": "x@example.com", "persona": "org_admin"}
+    assert client.post(url, json=body, headers=owner).status_code == 201
+    session.rollback()
+    session.refresh(old)
+    assert old.status == "expired"
+    assert [i["expired"] for i in client.get(url, headers=owner).json()] == [False]
+
+
+def test_revoking_an_invitation(client, session, world) -> None:
+    owner = as_user("owner")
+    invitation = invite(session, world.a, "user_new@example.com", by=world.owner)
+    wrong_tenant = f"/admin/tenants/b/invitations/{invitation.id}"
+    assert client.delete(wrong_tenant, headers=owner).status_code == 404
+
+    url = f"/admin/tenants/a/invitations/{invitation.id}"
+    assert client.delete(url, headers=owner).status_code == 204
+    assert client.delete(url, headers=owner).status_code == 404
+    assert client.get("/me", headers=as_user("new")).status_code == 403
+    assert audit(session) == [("invitation.revoke", str(invitation.id))]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"email": "not-an-email", "persona": "org_member"},
+        {"email": "x@example.com", "persona": "super_admin"},
+        {"email": "x@example.com", "persona": "user"},
+        {"email": "x@example.com"},
+    ],
+)
+def test_bad_invitations_are_rejected(client: TestClient, world, body: dict) -> None:
+    url = "/admin/tenants/a/invitations"
+    assert client.post(url, json=body, headers=as_user("owner")).status_code == 422
 
 
 @pytest.mark.parametrize("slug", ["", "Upper", "has space", "-x", "x-", "a/b", "x" * 64])
@@ -176,17 +316,36 @@ def test_bad_slugs_are_rejected(client: TestClient, world, slug: str) -> None:
     assert client.post("/admin/tenants", json=body, headers=as_user("owner")).status_code == 422
 
 
+def test_changing_personas(client, session, world) -> None:
+    owner = as_user("owner")
+
+    def put(user, persona: str, slug: str = "a"):
+        url = f"/admin/tenants/{slug}/members/{user.id}"
+        return client.put(url, json={"persona": persona}, headers=owner)
+
+    assert put(world.member_a, "org_admin").json()["persona"] == "org_admin"
+    assert put(world.admin_a, "org_member").json()["persona"] == "org_member"
+    last = put(world.member_a, "org_member")
+    assert (last.status_code, last.json()["detail"]) == (
+        409,
+        "The organization needs at least one active org admin.",
+    )
+    assert put(world.member_b, "org_admin", slug="a").status_code == 404  # not in a
+    assert put(world.owner, "org_admin", slug="a").status_code == 404
+    assert [action for action, _ in audit(session)] == ["user.persona_change"] * 2
+
+
 def test_no_endpoint_can_grant_super_admin(client, session, world) -> None:
     owner = as_user("owner")
     url = f"/admin/tenants/a/members/{world.member_a.id}"
     for body in (
-        {"role": "super_admin"},
-        {"role": "user", "isSuperAdmin": True},
-        {"role": "user", "is_super_admin": True},
+        {"persona": "super_admin"},
+        {"persona": "org_member", "isSuperAdmin": True},
+        {"persona": "org_member", "tenantId": str(world.b.id)},
     ):
         assert client.put(url, json=body, headers=owner).status_code == 422
 
-    # No request body anywhere has such a field.
+    # No request body anywhere has such a field or value.
     spec = app.openapi()
     bodies = [
         content["schema"]["$ref"].rsplit("/", 1)[1]
@@ -194,82 +353,44 @@ def test_no_endpoint_can_grant_super_admin(client, session, world) -> None:
         for op in ops.values()
         for content in op.get("requestBody", {}).get("content", {}).values()
     ]
-    assert len(bodies) >= 4
+    assert len(bodies) >= 5
     for name in bodies:
         assert "super" not in str(spec["components"]["schemas"][name]).lower()
 
-    admins = session.scalars(select(User.email).where(User.is_super_admin)).all()
+    admins = session.scalars(select(User.email).where(User.persona == "super_admin")).all()
     assert admins == ["owner@example.com"]
 
 
-def test_renaming_a_tenant(client, session, world) -> None:
+def test_renaming_and_suspending_a_tenant(client, session, world) -> None:
     url, owner = "/admin/tenants/a", as_user("owner")
     body = client.patch(url, json={"name": "Better"}, headers=owner).json()
-    assert (body["name"], body["slug"]) == ("Better", "a")
-    assert (
-        client.get("/me", headers=as_user("member_a")).json()["memberships"][0]["tenantName"]
-        == "Better"
+    assert (body["name"], body["slug"], body["status"]) == ("Better", "a", "active")
+    assert client.get("/me", headers=as_user("member_a")).json()["tenant"]["name"] == "Better"
+
+    assert client.patch(url, json={"status": "suspended"}, headers=owner).json()["status"] == (
+        "suspended"
     )
-    for bad in ({"name": ""}, {"name": "x", "slug": "y"}):
+    assert client.get("/tenants/a/documents", headers=as_user("member_a")).status_code == 403
+    assert client.patch(url, json={"status": "active"}, headers=owner).status_code == 200
+    assert client.get("/tenants/a/documents", headers=as_user("member_a")).status_code == 200
+
+    for bad in ({}, {"name": ""}, {"name": "x", "slug": "y"}, {"status": "deleted"}):
         assert client.patch(url, json=bad, headers=owner).status_code == 422
     assert client.patch("/admin/tenants/nope", json={"name": "x"}, headers=owner).status_code == 404
-    assert audit(session) == [("tenant:rename", "A -> Better")]
 
-
-def test_deleting_a_tenant_takes_only_its_own_data(client, session, storage, world) -> None:
-    owner = as_user("owner")
-    for tenant, member in ((world.a, world.member_a), (world.b, world.member_b)):
-        storage.write(f"{tenant.id}/docs/x/original.md", b"x")
-        index = ensure_active_index(session, tenant.id)
-        document = session.scalars(select(Document).where(Document.tenant_id == tenant.id)).one()
-        session.add_all(
-            [
-                Chunk(
-                    tenant_id=tenant.id,
-                    document_id=document.id,
-                    index_version_id=index.id,
-                    content="x",
-                    char_start=0,
-                    char_end=1,
-                    embedding=[0.1] * 1024,
-                    doc_title="x",
-                    doc_type="md",
-                ),
-                Query(
-                    tenant_id=tenant.id,
-                    user_id=member.id,
-                    index_version_id=index.id,
-                    question="?",
-                    model="m",
-                ),
-            ]
-        )
-    session.commit()
-    client.get("/tenants/a/documents", headers=owner)  # leaves an audit entry about it
-    a_id, b_id = world.a.id, world.b.id
-
-    assert client.delete("/admin/tenants/a", headers=owner).status_code == 204
-    for table in (Document, Chunk, Query, Membership):
-        assert set(session.scalars(select(table.tenant_id))) == {b_id}, table
-    assert [t.slug for t in session.scalars(select(Tenant))] == ["b"]
-    assert not (storage._root / str(a_id)).exists()
-    assert (storage._root / str(b_id) / "docs/x/original.md").exists()
-    indexes = session.scalars(
-        text("SELECT indexname FROM pg_indexes WHERE indexname LIKE 'chunks_hnsw_v%'")
-    )
-    assert len(indexes.all()) == 1
-
-    assert client.get("/me", headers=as_user("member_a")).json()["memberships"] == []
-    assert client.get("/tenants/a/documents", headers=as_user("member_a")).status_code == 403
-    assert client.delete("/admin/tenants/a", headers=owner).status_code == 404
-    assert audit(session) == [
-        ("documents:read", "GET /tenants/a/documents"),
-        ("tenant:delete", "a (A)"),
+    session.rollback()
+    entries = session.scalars(select(AuditLog).order_by(AuditLog.id)).all()
+    assert [entry.details for entry in entries] == [
+        {"name": {"from": "A", "to": "Better"}},
+        {"status": {"from": "active", "to": "suspended"}},
+        {"status": {"from": "suspended", "to": "active"}},
     ]
 
 
-def test_the_eval_tenant_cant_be_deleted(client, session, world) -> None:
-    session.add(EvalDataset(tenant_id=world.a.id, name="golden", version=1))
-    session.commit()
-    assert client.delete("/admin/tenants/a", headers=as_user("owner")).status_code == 409
-    assert session.get(Tenant, world.a.id) is not None
+def test_invitation_service_lowercases_and_expires(session: Session, world) -> None:
+    invitation = invite(session, world.b, "MiXed@Example.com", by=world.owner)
+    assert invitation.email == "mixed@example.com"
+    now = datetime.now(UTC)
+    assert not tenants.is_expired(invitation, now)
+    assert tenants.is_expired(invitation, invitation.expires_at)
+    assert session.scalars(select(Invitation.status)).all() == ["pending"]

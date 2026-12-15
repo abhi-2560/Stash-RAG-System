@@ -43,7 +43,7 @@ Build a personal project with three parts:
 ### Stated by the user
 - **[User]** Single tenant for the first versions, multi-tenant later. The architecture must allow for that.
 - **[User]** Clerk for auth.
-- **[User]** Three roles: `super_admin` (platform owner, manages everything), `org_admin` (manages everything for one tenant), `user` (belongs to a tenant).
+- **[User]** Three personas: `super_admin` (platform owner, exactly one), `org_admin` (runs one tenant), `org_member` (uses it). One tenant per person, for good. Full design and decisions (2026-12-16): `docs/user-journeys.md`, `docs/db-schema.md`.
 - **[User]** `org_admin` and `user` have the same privileges for now.
 - **[User]** This is a personal project, so confidential documents are not a concern when choosing an LLM tier. The user asked about using free-tier keys such as Gemini.
 
@@ -105,10 +105,10 @@ Facts read from vendor pages on 2026-12-13:
 
 ### Auth rules [Proposed, implementing the user's role model]
 - Clerk proves identity; our database decides access.
-- `super_admin` is the `users.is_super_admin` flag, not a membership role. Only a seed script sets it, from a Clerk user ID. No API endpoint may grant it.
+- The persona is `users.persona`, with `users.tenant_id` (NULL only for the super admin). There is no memberships table. Only the seed script creates the super admin, and only one. No API endpoint may grant it.
 - `super_admin` must choose a tenant explicitly and goes through the same tenant-scoped queries. Never skip the tenant filter. Cross-tenant pages live under `/admin/*`.
 - Record super admin actions inside a tenant in `audit_log`.
-- The first login creates a `users` row. A non-super-admin with no membership gets a 403 and a "no access yet" page until the super admin assigns them.
+- Invite only. The first sign-in creates the `users` row from an open invitation for the person's verified Clerk email. Without one, they get a 403 and no row. Tenants and users are never deleted: tenants are suspended, users disabled.
 - Routes check permissions, not roles:
 
 ```python
@@ -149,7 +149,7 @@ rag-lab/                 # contents go in this root directory
 │   ├── app/
 │   │   ├── api/         # routes only, no business logic
 │   │   ├── auth/        # Clerk JWT, tenant resolution, permissions
-│   │   ├── tenants/     # tenants, memberships, audit log
+│   │   ├── tenants/     # tenants, users, invitations, audit log
 │   │   ├── documents/   # upload, parse, chunk, embed
 │   │   ├── rag/         # retrieve, rerank, prompt, generate
 │   │   ├── evals/       # datasets, metrics, judge, runner, CLI
@@ -184,11 +184,11 @@ rag-lab/                 # contents go in this root directory
 | `backend/migrations/sql/procrastinate_3.12.0.sql` | Unmodified copy from the Procrastinate package |
 | `backend/app/config.py` | `Settings` (all processes), `ClerkSettings` (API), `GeminiSettings` (API and worker) |
 | `backend/app/db/models.py`, `session.py` | SQLAlchemy models, engine, `get_session` dependency |
-| `backend/app/main.py`, `api/` | FastAPI app and routes: `health`, `me`, `documents`, `query`, `admin`; `limits.py` caps request size |
+| `backend/app/main.py`, `api/` | FastAPI app and routes: `health`, `me`, `documents`, `query`, `members` (an org admin's people, shared with `admin`), `admin`; `limits.py` caps request size |
 | `backend/app/auth/clerk.py` | Session token checks and the Clerk user lookup |
-| `backend/app/auth/permissions.py` | Role-to-permission map |
+| `backend/app/auth/permissions.py` | Persona-to-permission map |
 | `backend/app/auth/dependencies.py` | `CurrentUser`, `SuperAdmin`, `require_tenant(permission)` |
-| `backend/app/tenants/service.py` | Tenants, users, memberships, audit log |
+| `backend/app/tenants/service.py` | Tenants, users, invitations, audit log |
 | `backend/app/documents/service.py`, `uploads.py` | Add, list, and delete documents; upload checks |
 | `backend/app/documents/parsing.py`, `chunking.py` | File to Markdown with page offsets; text to chunks |
 | `backend/app/documents/ingestion.py`, `tasks.py` | The ingestion steps and the background job around them |
@@ -209,7 +209,7 @@ rag-lab/                 # contents go in this root directory
 | `backend/app/worker.py` | Procrastinate app; restarts jobs of dead workers, removes old jobs |
 | `backend/app/seed.py` | Default tenant and super admin |
 | `backend/app/openapi.py` | Prints the API description for `pnpm gen:api` |
-| `frontend/src/app/` | Routes: `/`, `/sign-in`, `/sign-up`, `/t/[slug]/chat`, `/t/[slug]/documents`, `/admin` |
+| `frontend/src/app/` | Routes: `/`, `/sign-in`, `/sign-up`, `/t/[slug]/chat`, `/t/[slug]/documents`, `/t/[slug]/members` (org admins), `/admin` |
 | `frontend/src/components/` | The pages' contents, the header, and shadcn/ui in `ui/` |
 | `frontend/src/lib/` | API client, queries, citation markers, formatting, and their tests |
 | `frontend/openapi.json`, `src/lib/api-schema.ts` | Generated. Run `pnpm gen:api` after changing the API |
@@ -267,7 +267,7 @@ The other modules in the planned layout don't exist yet. Create each one when it
   - Clerk tokens carry no email, so it is read from Clerk's API at first sign-in. Later email changes in Clerk are not picked up.
   - People without access get the same 403 whether or not the tenant exists.
   - A super admin is audited whenever they enter a tenant through super admin power. In a tenant where they are an ordinary member, they act as a member and are not logged.
-  - `/me` returns 200 with no memberships for someone without access; the frontend shows "no access yet" from that.
+  - `/me` returns the persona and the one tenant (`null` for the super admin). Someone without an invitation gets a 403 from every route, and the start page shows it.
   - `/admin` endpoints to create tenants and manage members were added now, because otherwise nobody could be given access.
   - JSON is camelCase. Request bodies reject unknown fields.
   - The frontend uses port 3001 (`FRONTEND_ORIGINS`), since the user's other project uses 3000.

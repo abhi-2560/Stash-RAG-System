@@ -3,7 +3,7 @@
 import logging
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import Document
@@ -29,6 +29,8 @@ def ingest(
     if document is None:
         return  # deleted while the job was waiting
     document.status, document.error = "processing", None
+    document.attempts += 1
+    document.processing_started_at = func.now()
     index = ensure_active_index(session, tenant_id)
     index_id, embed_model = index.id, index.embed_model
     chunk_size, overlap = index.chunk_size, index.overlap
@@ -65,6 +67,8 @@ def ingest(
     document.parsed_path = parsed_path
     document.status = "ready"
     document.chunk_count = len(chunks)
+    document.page_count = len(parsed.page_starts) or None
+    document.processed_at = func.now()
     # In the same transaction, so a question finds either the old version or the new one.
     replaced = delete_replaced(session, document)
     session.commit()
@@ -105,4 +109,5 @@ def mark_failed(session: Session, *, tenant_id: UUID, document_id: UUID, error: 
     document = get_document(session, tenant_id=tenant_id, document_id=document_id)
     if document is not None:
         document.status, document.error = "failed", error
+        document.processed_at = func.now()
         session.commit()

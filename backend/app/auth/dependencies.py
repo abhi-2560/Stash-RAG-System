@@ -7,6 +7,7 @@ require_tenant("<permission>")   anything inside a tenant; the only way to get i
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -22,7 +23,7 @@ from app.auth.clerk import (
     get_clerk_users,
     get_token_verifier,
 )
-from app.auth.permissions import ROLE_PERMISSIONS, SUPER_ADMIN_PERMISSIONS, Permission
+from app.auth.permissions import PERSONA_PERMISSIONS, SUPER_ADMIN_PERMISSIONS, Permission
 from app.db.models import User
 from app.db.session import get_session
 from app.tenants import service as tenants
@@ -35,28 +36,47 @@ def unauthorized() -> HTTPException:
     return HTTPException(401, "not signed in", headers={"WWW-Authenticate": "Bearer"})
 
 
+NO_INVITATION = "You don't have access. Ask your administrator to invite you."
+
+
 def get_current_user(
     session: DbSession,
     verifier: Annotated[TokenVerifier, Depends(get_token_verifier)],
     clerk_users: Annotated[ClerkUsers, Depends(get_clerk_users)],
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> User:
-    """Verify the token and return our user row, creating it on first sign-in."""
+    """Verify the token and return our user row. On first sign-in the row is created from
+    the person's invitation; without one they get no row and a 403. Runs on every request,
+    so disabling someone takes effect at once."""
     if credentials is None:
         raise unauthorized()
     try:
         clerk_user_id = verifier.verify(credentials.credentials)
         user = tenants.get_user_by_clerk_id(session, clerk_user_id)
         if user is None:
-            email = clerk_users.primary_email(clerk_user_id)
-            if email is None:
-                raise HTTPException(403, "your account needs an email address")
-            user = tenants.create_user(session, clerk_user_id=clerk_user_id, email=email)
+            profile = clerk_users.profile(clerk_user_id)
+            if profile is None:
+                raise HTTPException(403, "Verify your email address first.")
+            user = tenants.accept_invitation(
+                session,
+                clerk_user_id=clerk_user_id,
+                email=profile.email,
+                name=profile.name,
+                avatar_url=profile.avatar_url,
+            )
+            if user is None:
+                raise HTTPException(403, NO_INVITATION)
             session.commit()
     except InvalidToken as exc:
         raise unauthorized() from exc
     except ClerkUnavailable as exc:
         raise HTTPException(503, "sign-in service unavailable") from exc
+
+    if user.status == "disabled":
+        raise HTTPException(403, "Your account has been disabled.")
+    tenants.mark_seen(session, user, datetime.now(UTC))
+    if session.dirty:
+        session.commit()
     return user
 
 
@@ -64,7 +84,7 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
 def get_super_admin(user: CurrentUser) -> User:
-    if not user.is_super_admin:
+    if user.persona != "super_admin":
         raise HTTPException(403, "Only the super admin can do this.")
     return user
 
@@ -85,12 +105,14 @@ def require_tenant(permission: Permission) -> Callable[..., TenantContext]:
         tenant_slug: str, request: Request, user: CurrentUser, session: DbSession
     ) -> TenantContext:
         tenant = tenants.get_tenant(session, tenant_slug)
-        role = tenants.get_role(session, tenant_id=tenant.id, user_id=user.id) if tenant else None
+        own = tenant is not None and user.tenant_id == tenant.id
 
-        if tenant and role and permission in ROLE_PERMISSIONS[role]:
+        if own and permission in PERSONA_PERMISSIONS[user.persona]:
+            if tenant.status == "suspended":
+                raise HTTPException(403, "This organization is suspended.")
             return TenantContext(tenant_id=tenant.id, user_id=user.id)
 
-        if user.is_super_admin and permission in SUPER_ADMIN_PERMISSIONS:
+        if user.persona == "super_admin" and permission in SUPER_ADMIN_PERMISSIONS:
             if tenant is None:
                 raise HTTPException(404, "This organization doesn't exist.")
             # Committed now, so access is recorded even if the request fails later.
@@ -98,8 +120,10 @@ def require_tenant(permission: Permission) -> Callable[..., TenantContext]:
                 session,
                 actor_user_id=user.id,
                 tenant_id=tenant.id,
-                action=permission,
-                target=f"{request.method} {request.url.path}",
+                action="tenant.enter",
+                target_type="request",
+                target_id=f"{request.method} {request.url.path}",
+                details={"permission": permission},
             )
             session.commit()
             return TenantContext(tenant_id=tenant.id, user_id=user.id)

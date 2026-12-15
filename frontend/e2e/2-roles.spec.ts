@@ -2,7 +2,8 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import { addDocuments, ask, callApi, deleteDocument, dialog } from "./app";
 import { signedIn, testUser, type Role } from "./users";
 
-// One story in order: nobody has access, the owner gives it, and takes it away again.
+// One story in order: nobody has access, the owner invites them, and suspends the
+// organization for a moment.
 test.describe.configure({ mode: "serial" });
 
 const SLUG = "acme-united";
@@ -19,46 +20,45 @@ const choose = async (page: Page, label: string, option: string) => {
   await page.getByRole("option", { name: option, exact: true }).click();
 };
 
+const NO_INVITATION = "You don't have access. Ask your administrator to invite you.";
+
 for (const role of ["member", "orgAdmin"] as const) {
-  test(`${role} without an organization can't do anything`, async ({ browser }) => {
+  test(`${role} without an invitation can't do anything`, async ({ browser }) => {
     const page = await open(browser, role, "/");
-    await expect(page.getByRole("heading", { name: "You don't have access yet" })).toBeVisible();
-    await expect(page.getByText(testUser(role).email)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "You don't have access" })).toBeVisible();
+    await expect(page.getByText(NO_INVITATION)).toBeVisible();
     await expect(page.getByRole("link", { name: "Admin" })).toBeHidden();
 
     await page.goto("/t/default/documents");
-    await expect(page.getByText("You don't have access to this organization.")).toBeVisible();
+    await expect(page.getByText(NO_INVITATION)).toBeVisible();
     await expect(page.getByRole("link", { name: "Ask", exact: true })).toBeHidden();
-    await page.getByRole("button", { name: "Go to the start page" }).click();
-    await expect(page.getByRole("heading", { name: "You don't have access yet" })).toBeVisible();
     await page.goto("/admin");
-    await expect(page.getByText("Only the super admin can open this page")).toBeVisible();
+    await expect(page.getByText(NO_INVITATION)).toBeVisible();
   });
 }
 
-test("the owner creates an organization and adds both", async ({ browser }) => {
+test("the owner creates an organization and invites both", async ({ browser }) => {
   const page = await open(browser, "owner", "/");
-  await expect(page).toHaveURL(/\/admin$/); // a super admin without memberships starts here
-  const waiting = page.getByRole("region", { name: "Waiting for access" });
-  await expect(waiting).toContainText(testUser("member").email);
-  await expect(waiting).toContainText(testUser("orgAdmin").email);
-
+  await expect(page).toHaveURL(/\/admin$/); // the super admin has no organization
   await page.getByLabel("New organization").fill("Acme Ünited!");
   await expect(page.getByLabel("Address: /t/…")).toHaveValue(SLUG);
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByRole("heading", { name: "Acme Ünited!" })).toBeVisible();
 
+  const invitations = page.getByRole("region", { name: "Invitations" });
   for (const [role, label] of [
-    ["member", "User"],
+    ["member", "Member"],
     ["orgAdmin", "Org admin"],
   ] as const) {
     const { email } = testUser(role);
-    await choose(page, "Person to add", email);
-    await choose(page, "Role", label);
-    await page.getByRole("button", { name: "Add member" }).click();
-    await expect(page.getByRole("combobox", { name: `Role of ${email}` })).toHaveText(label);
+    await page.getByLabel("Email to invite").fill(email);
+    await choose(page, "Invite as", label);
+    await page.getByRole("button", { name: "Invite", exact: true }).click();
+    await expect(invitations.getByRole("listitem").filter({ hasText: email })).toContainText(label);
   }
-  await expect(waiting).toBeHidden();
+  await page.getByLabel("Email to invite").fill(testUser("member").email);
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
+  await expect(page.getByText("This person already has an open invitation.")).toBeVisible();
 
   await page.getByLabel("New organization").fill("Again");
   await page.getByLabel("Address: /t/…").fill(SLUG);
@@ -87,14 +87,14 @@ for (const role of ["member", "orgAdmin"] as const) {
     // Straight to the API with a valid token, as someone bypassing the page would.
     const self = testUser(role);
     const { body: me } = await callApi(page, "GET", "/me");
-    expect(me).toMatchObject({ email: self.email, isSuperAdmin: false });
+    const persona = role === "orgAdmin" ? "org_admin" : "org_member";
+    expect(me).toMatchObject({ email: self.email, persona, tenant: { slug: SLUG } });
     for (const [method, path, body] of [
-      ["GET", "/admin/users"],
       ["GET", "/admin/tenants"],
       ["POST", "/admin/tenants", { slug: "mine", name: "Mine" }],
       ["GET", `/admin/tenants/${SLUG}/members`],
-      ["PUT", `/admin/tenants/default/members/${me.id}`, { role: "org_admin" }],
-      ["DELETE", `/admin/tenants/${SLUG}/members/${me.id}`],
+      ["PUT", `/admin/tenants/${SLUG}/members/${me.id}`, { persona: "org_admin" }],
+      ["POST", `/admin/tenants/${SLUG}/invitations`, { email: "x@example.com", persona }],
       ["GET", "/tenants/default/documents"],
       ["POST", "/tenants/default/query", { question: "Anything?" }],
       ["DELETE", `/tenants/default/documents/${me.id}`],
@@ -114,24 +114,85 @@ test("the owner can open any organization, and only one at a time", async ({ bro
   await expect(page.getByText("No documents yet.")).toBeVisible();
 });
 
-test("a removed member loses access at once, even on an open page", async ({ browser }) => {
+test("the owner sees who joined, and changes who the org admin is", async ({ browser }) => {
+  const owner = await open(browser, "owner", "/admin");
+  await owner.getByRole("button", { name: "Acme Ünited!", exact: true }).click();
+  await expect(
+    owner.getByRole("region", { name: "Invitations" }).getByRole("listitem"),
+  ).toHaveCount(0);
+  const admin = owner.getByRole("combobox", { name: `Role of ${testUser("orgAdmin").email}` });
+  const member = owner.getByRole("combobox", { name: `Role of ${testUser("member").email}` });
+  await expect(admin).toHaveText("Org admin");
+  await expect(member).toHaveText("Member");
+
+  await choose(owner, `Role of ${testUser("orgAdmin").email}`, "Member"); // the only one
+  await expect(
+    owner.getByText("The organization needs at least one active org admin."),
+  ).toBeVisible();
+  await choose(owner, `Role of ${testUser("member").email}`, "Org admin");
+  await expect(member).toHaveText("Org admin");
+  await choose(owner, `Role of ${testUser("orgAdmin").email}`, "Member");
+  await expect(admin).toHaveText("Member");
+  // Back as they were, for the files that follow.
+  await choose(owner, `Role of ${testUser("orgAdmin").email}`, "Org admin");
+  await choose(owner, `Role of ${testUser("member").email}`, "Member");
+  await expect(member).toHaveText("Member");
+});
+
+test("the org admin disables a member, who is shut out at once, and enables them again", async ({
+  browser,
+}) => {
+  const member = await open(browser, "member", `/t/${SLUG}/chat`);
+  await expect(member.getByRole("link", { name: "Members" })).toBeHidden();
+  await expect(await ask(member, "How long are backups kept?")).toContainText("35 days");
+
+  const admin = await open(browser, "orgAdmin", `/t/${SLUG}/chat`);
+  await admin.getByRole("link", { name: "Members" }).click();
+  await expect(admin).toHaveURL(`/t/${SLUG}/members`);
+  const { email } = testUser("member");
+  const self = testUser("orgAdmin").email;
+  await expect(admin.getByRole("listitem").filter({ hasText: self })).toContainText("(you)");
+  await expect(admin.getByRole("button", { name: `Disable ${self}` })).toHaveCount(0);
+
+  await admin.getByRole("button", { name: `Disable ${email}` }).click();
+  await dialog(admin).getByRole("button", { name: "Disable" }).click();
+  await expect(admin.getByRole("button", { name: `Enable ${email}` })).toBeVisible();
+  await expect(admin.getByRole("listitem").filter({ hasText: email })).toContainText("Disabled");
+
+  await expect(await ask(member, "When do backups run?")).toContainText(
+    "Your account has been disabled.",
+  );
+  await member.goto("/");
+  await expect(member.getByText("Your account has been disabled.")).toBeVisible();
+
+  await admin.getByRole("button", { name: `Enable ${email}` }).click();
+  await expect(admin.getByRole("button", { name: `Disable ${email}` })).toBeVisible();
+  await member.goto("/");
+  await expect(member).toHaveURL(`/t/${SLUG}/chat`);
+  await member.goto(`/t/${SLUG}/members`);
+  await expect(member.getByText("Only org admins can manage people")).toBeVisible();
+});
+
+test("suspending shuts people out at once, even on an open page", async ({ browser }) => {
   const member = await open(browser, "member", `/t/${SLUG}/chat`);
   await expect(await ask(member, "How long are backups kept?")).toContainText("35 days");
 
-  const { email } = testUser("member");
   const owner = await open(browser, "owner", "/admin");
   await owner.getByRole("button", { name: "Acme Ünited!", exact: true }).click();
-  await choose(owner, `Role of ${testUser("orgAdmin").email}`, "User");
-  await expect(
-    owner.getByRole("combobox", { name: `Role of ${testUser("orgAdmin").email}` }),
-  ).toHaveText("User");
-  await owner.getByRole("button", { name: `Remove ${email}` }).click();
-  await dialog(owner).getByRole("button", { name: "Remove member" }).click();
-  await expect(owner.getByRole("region", { name: "Waiting for access" })).toContainText(email);
+  await owner.getByRole("button", { name: "Suspend Acme Ünited!" }).click();
+  await dialog(owner).getByRole("button", { name: "Suspend organization" }).click();
+  await expect(owner.getByText("Suspended: its people can't use it")).toBeVisible();
 
   await expect(await ask(member, "When do backups run?")).toContainText(
-    "You don't have access to this organization.",
+    "This organization is suspended.",
   );
   await member.goto("/");
-  await expect(member.getByRole("heading", { name: "You don't have access yet" })).toBeVisible();
+  await expect(
+    member.getByRole("heading", { name: "This organization is suspended" }),
+  ).toBeVisible();
+
+  await owner.getByRole("button", { name: "Make Acme Ünited! active again" }).click();
+  await expect(owner.getByRole("button", { name: "Suspend Acme Ünited!" })).toBeVisible();
+  await member.goto("/");
+  await expect(member).toHaveURL(`/t/${SLUG}/chat`);
 });

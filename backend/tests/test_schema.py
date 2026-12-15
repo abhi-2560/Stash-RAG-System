@@ -3,6 +3,7 @@
 from uuid import UUID
 
 import pytest
+from conftest import make_document as conftest_document
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -14,7 +15,7 @@ from app.db.models import (
     EvalDataset,
     EvalRun,
     IndexVersion,
-    Membership,
+    Invitation,
     Query,
     Tenant,
     User,
@@ -31,21 +32,18 @@ def make_tenant(session: Session, slug: str) -> Tenant:
     return add(session, Tenant(name=slug, slug=slug))
 
 
-def make_user(session: Session) -> User:
-    return add(session, User(clerk_user_id="user_1", email="a@example.com"))
+def make_user(session: Session, tenant: Tenant, n: int = 1, **values) -> User:
+    defaults = {
+        "clerk_user_id": f"user_{n}",
+        "email": f"u{n}@example.com",
+        "tenant_id": tenant.id,
+        "persona": "org_member",
+    }
+    return User(**(defaults | values))
 
 
 def make_document(session: Session, tenant: Tenant, content_hash: str = "h") -> Document:
-    return add(
-        session,
-        Document(
-            tenant_id=tenant.id,
-            title="Doc",
-            doc_type="md",
-            storage_path="x",
-            content_hash=content_hash,
-        ),
-    )
+    return add(session, conftest_document(tenant, content_hash=content_hash))
 
 
 def make_index(session: Session, tenant: Tenant, is_active: bool = True) -> IndexVersion:
@@ -96,7 +94,7 @@ def test_chunk_cannot_use_another_tenants_document_or_index(session: Session) ->
 
 def test_query_and_eval_run_cannot_use_another_tenants_records(session: Session) -> None:
     a, b = make_tenant(session, "a"), make_tenant(session, "b")
-    user = make_user(session)
+    user = add(session, make_user(session, a))
     index_a, index_b = make_index(session, a), make_index(session, b)
     data_a = add(session, EvalDataset(tenant_id=a.id, name="golden", version=1))
     data_b = add(session, EvalDataset(tenant_id=b.id, name="golden", version=1))
@@ -116,7 +114,12 @@ def test_query_and_eval_run_cannot_use_another_tenants_records(session: Session)
     assert_rejected(
         session,
         Query(
-            tenant_id=a.id, user_id=user.id, index_version_id=index_b.id, question="?", model="m"
+            tenant_id=a.id,
+            user_id=user.id,
+            index_version_id=index_b.id,
+            question="?",
+            outcome="answered",
+            model="m",
         ),
         "queries_tenant_id_index_version_id_fkey",
     )
@@ -126,9 +129,7 @@ def test_duplicate_document_is_rejected_per_tenant_only(session: Session) -> Non
     a, b = make_tenant(session, "a"), make_tenant(session, "b")
     make_document(session, a, "same")
     make_document(session, b, "same")
-    duplicate = Document(
-        tenant_id=a.id, title="Doc", doc_type="md", storage_path="x", content_hash="same"
-    )
+    duplicate = conftest_document(a, content_hash="same")
     assert_rejected(session, duplicate, "documents_tenant_id_content_hash_key")
 
 
@@ -143,12 +144,61 @@ def test_only_one_active_index_per_tenant(session: Session) -> None:
     assert_rejected(session, second, "one_active_index")
 
 
-def test_super_admin_is_not_a_membership_role(session: Session) -> None:
-    tenant, user = make_tenant(session, "a"), make_user(session)
-    assert user.is_super_admin is False
-    bad = Membership(tenant_id=tenant.id, user_id=user.id, role="super_admin")
-    assert_rejected(session, bad, "memberships_role_check")
-    add(session, Membership(tenant_id=tenant.id, user_id=user.id, role="org_admin"))
+def test_persona_and_tenant_go_together(session: Session) -> None:
+    tenant = make_tenant(session, "a")
+    assert_rejected(
+        session, make_user(session, tenant, persona="super_admin"), "users_tenant_id_check"
+    )
+    assert_rejected(session, make_user(session, tenant, tenant_id=None), "users_tenant_id_check")
+    assert_rejected(session, make_user(session, tenant, persona="user"), "users_persona_check")
+    user = add(session, make_user(session, tenant))
+    assert (user.status, user.disabled_at) == ("active", None)
+
+
+def test_there_is_at_most_one_super_admin(session: Session) -> None:
+    tenant = make_tenant(session, "a")
+    add(session, make_user(session, tenant, 1, persona="super_admin", tenant_id=None))
+    second = make_user(session, tenant, 2, persona="super_admin", tenant_id=None)
+    assert_rejected(session, second, "one_super_admin")
+
+
+def test_user_rows_are_checked(session: Session) -> None:
+    tenant = make_tenant(session, "a")
+    add(session, make_user(session, tenant, 1))
+    assert_rejected(
+        session, make_user(session, tenant, 2, email="u1@example.com"), "users_email_key"
+    )
+    assert_rejected(
+        session, make_user(session, tenant, 2, email="U2@example.com"), "users_email_check"
+    )
+    assert_rejected(
+        session, make_user(session, tenant, 2, status="disabled"), "users_disabled_check"
+    )
+    bad_id = make_user(session, tenant, 2, clerk_user_id="userx2")
+    assert_rejected(session, bad_id, "users_clerk_user_id_check")
+
+
+def test_one_pending_invitation_per_email(session: Session) -> None:
+    a, b = make_tenant(session, "a"), make_tenant(session, "b")
+    inviter = add(session, make_user(session, a))
+
+    def invitation(tenant: Tenant, status: str = "pending") -> Invitation:
+        return Invitation(
+            tenant_id=tenant.id,
+            email="x@example.com",
+            persona="org_member",
+            status=status,
+            invited_by=inviter.id,
+            expires_at=func.now(),
+        )
+
+    add(session, invitation(a, "revoked"))
+    add(session, invitation(a))
+    assert_rejected(session, invitation(b), "invitations_pending_email_key")
+
+
+def test_tenants_have_no_deleted_status(session: Session) -> None:
+    assert_rejected(session, Tenant(slug="x", name="X", status="deleted"), "tenants_status_check")
 
 
 def test_chunk_is_searchable_and_deleted_with_its_document(session: Session) -> None:

@@ -14,9 +14,15 @@ from sqlalchemy import Engine, create_engine, make_url
 from sqlalchemy.orm import Session
 
 from app.api.query import get_answer_model, get_llm
-from app.auth.clerk import ClerkUnavailable, InvalidToken, get_clerk_users, get_token_verifier
+from app.auth.clerk import (
+    ClerkUnavailable,
+    InvalidToken,
+    Profile,
+    get_clerk_users,
+    get_token_verifier,
+)
 from app.config import ClerkSettings, GeminiSettings, get_settings, sqlalchemy_url
-from app.db.models import Document, Membership, Tenant, User
+from app.db.models import Document, Tenant, User
 from app.db.session import get_session
 from app.main import app
 from app.providers.llm import Generation
@@ -123,10 +129,12 @@ class FakeVerifier:
 
 
 class FakeClerkUsers:
-    def primary_email(self, clerk_user_id: str) -> str | None:
+    def profile(self, clerk_user_id: str) -> Profile | None:
         if clerk_user_id == "user_deleted":
             raise InvalidToken
-        return None if clerk_user_id == "user_noemail" else f"{clerk_user_id}@example.com"
+        if clerk_user_id == "user_noemail":
+            return None
+        return Profile(email=f"{clerk_user_id}@example.com", name=clerk_user_id[5:].title())
 
 
 @pytest.fixture
@@ -143,35 +151,41 @@ def client(session: Session, storage: LocalStorage, llm: "FakeLLM"):
     app.dependency_overrides = {}
 
 
+def make_document(tenant: Tenant, title: str = "Doc", content_hash: str = "h") -> Document:
+    return Document(
+        tenant_id=tenant.id,
+        title=title,
+        original_filename=f"{title}.md",
+        doc_type="md",
+        size_bytes=1,
+        storage_path="x",
+        content_hash=content_hash,
+    )
+
+
 @pytest.fixture
 def world(session: Session) -> SimpleNamespace:
-    """Tenants a and b, each with one document, plus users with different access."""
+    """Tenants a and b, each with one document; an org admin and a member in a, a member in
+    b, and the super admin ("owner")."""
     a, b = Tenant(slug="a", name="A"), Tenant(slug="b", name="B")
-    users = {
-        name: User(clerk_user_id=f"user_{name}", email=f"{name}@example.com")
-        for name in ("admin_a", "member_a", "member_b", "outsider", "owner")
-    }
-    users["owner"].is_super_admin = True
-    session.add_all([a, b, *users.values()])
+    session.add_all([a, b])
     session.flush()
-    session.add_all(
-        [
-            Membership(tenant_id=a.id, user_id=users["admin_a"].id, role="org_admin"),
-            Membership(tenant_id=a.id, user_id=users["member_a"].id, role="user"),
-            Membership(tenant_id=b.id, user_id=users["member_b"].id, role="user"),
-        ]
-    )
-    docs = {
-        tenant.slug: Document(
-            tenant_id=tenant.id,
-            title=f"Doc {tenant.slug}",
-            doc_type="md",
-            storage_path="x",
-            content_hash="h",
+    users = {
+        name: User(
+            clerk_user_id=f"user_{name}",
+            email=f"{name}@example.com",
+            tenant_id=tenant.id if tenant else None,
+            persona=persona,
         )
-        for tenant in (a, b)
+        for name, tenant, persona in (
+            ("admin_a", a, "org_admin"),
+            ("member_a", a, "org_member"),
+            ("member_b", b, "org_member"),
+            ("owner", None, "super_admin"),
+        )
     }
-    session.add_all(docs.values())
+    docs = {tenant.slug: make_document(tenant, f"Doc {tenant.slug}") for tenant in (a, b)}
+    session.add_all([*users.values(), *docs.values()])
     session.commit()
     return SimpleNamespace(a=a, b=b, doc_a=docs["a"], doc_b=docs["b"], **users)
 

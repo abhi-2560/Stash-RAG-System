@@ -2,6 +2,7 @@
 what they may do."""
 
 from collections.abc import Set
+from dataclasses import dataclass
 from functools import lru_cache
 
 import httpx2
@@ -56,6 +57,15 @@ class TokenVerifier:
         return claims["sub"]
 
 
+@dataclass(frozen=True)
+class Profile:
+    """What Clerk knows about a person, read when they first sign in."""
+
+    email: str
+    name: str | None = None
+    avatar_url: str | None = None
+
+
 class ClerkUsers:
     """Session tokens carry no email by default, so it is read from Clerk's API."""
 
@@ -67,7 +77,9 @@ class ClerkUsers:
             transport=transport,
         )
 
-    def primary_email(self, clerk_user_id: str) -> str | None:
+    def profile(self, clerk_user_id: str) -> Profile | None:
+        """None if the person has no verified primary email: invitations are matched by
+        email, so it must be proven theirs."""
         try:
             response = self._client.get(clerk_user_id)
             if response.status_code == 404:
@@ -77,8 +89,16 @@ class ClerkUsers:
             raise ClerkUnavailable("cannot read the user from Clerk") from exc
         user = response.json()
         for address in user["email_addresses"]:
-            if address["id"] == user["primary_email_address_id"]:
-                return address["email_address"]
+            if address["id"] != user["primary_email_address_id"]:
+                continue
+            if (address.get("verification") or {}).get("status") != "verified":
+                return None
+            name = " ".join(filter(None, (user.get("first_name"), user.get("last_name"))))
+            return Profile(
+                email=address["email_address"].lower(),
+                name=name or None,
+                avatar_url=user.get("image_url"),
+            )
         return None
 
 

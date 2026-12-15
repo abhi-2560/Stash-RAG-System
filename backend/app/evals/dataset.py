@@ -145,7 +145,9 @@ def load_dataset(
             id=document_id,
             tenant_id=tenant_id,
             title=title,
+            original_filename=f"{title}.md",
             doc_type="md",
+            size_bytes=len(text.encode()),
             storage_path=f"evals/corpus/{title}.md",  # in the repo, not in file storage
             content_hash=digest([title, text]),
             status="ready",
@@ -212,9 +214,3 @@ def question_key(dataset_id: UUID, name: str, root: Path = EVALS_DIR) -> dict[UU
 
 def dump(value: object) -> str:
     return json.dumps(value, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
-
-
-def holds_evals(session: Session, tenant_id: UUID) -> bool:
-    return (
-        session.scalar(select(EvalDataset.id).where(EvalDataset.tenant_id == tenant_id)) is not None
-    )

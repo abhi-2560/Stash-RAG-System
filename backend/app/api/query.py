@@ -76,7 +76,7 @@ def list_queries(
             id=row.id,
             question=row.question,
             answer=row.answer or "",
-            answered=bool(row.citations),
+            answered=row.outcome == "answered",
             citations=[
                 CitationOut(**{name: c[name] for name in CitationOut.model_fields})
                 for c in row.citations

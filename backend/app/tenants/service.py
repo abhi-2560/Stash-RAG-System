@@ -1,13 +1,44 @@
-"""Tenants, users, memberships, and the audit log. Callers commit."""
+"""Tenants, users, invitations, and the audit log. Callers commit.
+
+Tenants and users are never deleted. A person belongs to at most one tenant, for good:
+their row is created when they accept an invitation, and its tenant never changes.
+"""
 
 from collections.abc import Sequence
+from datetime import datetime, timedelta
+from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.db.models import AuditLog, Membership, Tenant, User
+from app.db.models import AuditLog, Invitation, Tenant, User
+
+OrgPersona = Literal["org_admin", "org_member"]
+TenantStatus = Literal["active", "suspended"]
+UserStatus = Literal["active", "disabled"]
+
+INVITATION_LIFETIME = timedelta(days=7)
+
+
+class AlreadyHasAccount(Exception):
+    """Someone with this email already belongs to a tenant, or is the super admin."""
+
+
+class AlreadyInvited(Exception):
+    """This email already has an open invitation."""
+
+
+class LastOrgAdmin(Exception):
+    """The change would leave the tenant without an active org admin."""
+
+
+class CannotDisableSelf(Exception):
+    """Nobody can disable their own account."""
+
+
+# --- Users ---
 
 
 def get_user(session: Session, user_id: UUID) -> User | None:
@@ -18,26 +49,113 @@ def get_user_by_clerk_id(session: Session, clerk_user_id: str) -> User | None:
     return session.scalar(select(User).where(User.clerk_user_id == clerk_user_id))
 
 
-def create_user(session: Session, *, clerk_user_id: str, email: str) -> User:
-    """Never a super admin: only app/seed.py can do that."""
-    # Two first requests can arrive at once; the loser uses the winner's row.
+def accept_invitation(
+    session: Session,
+    *,
+    clerk_user_id: str,
+    email: str,
+    name: str | None = None,
+    avatar_url: str | None = None,
+) -> User | None:
+    """Create the user from their open invitation, or return None if they have none.
+
+    The invitation row is locked, so two first requests at once create one user: the second
+    waits, finds the invitation accepted, and returns the user the first one created.
+    """
+    email = email.lower()
+    invitation = session.scalar(
+        select(Invitation)
+        .where(
+            Invitation.email == email,
+            Invitation.status == "pending",
+            Invitation.expires_at > func.now(),
+        )
+        .with_for_update()
+    )
+    if invitation is None:
+        return get_user_by_clerk_id(session, clerk_user_id)
+
     session.execute(
         insert(User)
-        .values(clerk_user_id=clerk_user_id, email=email)
+        .values(
+            clerk_user_id=clerk_user_id,
+            tenant_id=invitation.tenant_id,
+            persona=invitation.persona,
+            email=email,
+            name=name,
+            avatar_url=avatar_url,
+        )
         .on_conflict_do_nothing(index_elements=["clerk_user_id"])
     )
-    return session.scalars(select(User).where(User.clerk_user_id == clerk_user_id)).one()
-
-
-def list_users(session: Session) -> list[tuple[User, int]]:
-    """Everyone who has signed in, with the number of tenants they belong to."""
-    rows = session.execute(
-        select(User, func.count(Membership.tenant_id))
-        .outerjoin(Membership, Membership.user_id == User.id)
-        .group_by(User.id)
-        .order_by(User.created_at, User.id)
+    user = session.scalars(select(User).where(User.clerk_user_id == clerk_user_id)).one()
+    invitation.status = "accepted"
+    invitation.accepted_by = user.id
+    invitation.accepted_at = func.now()
+    record_audit(
+        session,
+        actor_user_id=user.id,
+        tenant_id=invitation.tenant_id,
+        action="invitation.accept",
+        target_type="invitation",
+        target_id=str(invitation.id),
     )
-    return [(user, count) for user, count in rows]
+    return user
+
+
+def mark_seen(session: Session, user: User, now: datetime) -> None:
+    """At most about once an hour, so most requests write nothing."""
+    if user.last_seen_at is None or now - user.last_seen_at > timedelta(hours=1):
+        user.last_seen_at = now
+
+
+def list_members(session: Session, tenant_id: UUID) -> Sequence[User]:
+    return session.scalars(
+        select(User).where(User.tenant_id == tenant_id).order_by(User.email, User.id)
+    ).all()
+
+
+def set_persona(session: Session, user: User, persona: OrgPersona) -> None:
+    """Make an org user an org admin or a member. Refuses to leave the tenant without an
+    active org admin."""
+    if user.persona == persona:
+        return
+    if persona == "org_member":
+        _check_not_last_admin(session, user)
+    user.persona = persona
+
+
+def set_status(session: Session, user: User, status: UserStatus, *, by: UUID) -> bool:
+    """Disable or re-enable someone. Returns whether anything changed. The caller has
+    checked that `by` is an org admin of the same tenant."""
+    if user.status == status:
+        return False
+    if status == "disabled":
+        if user.id == by:
+            raise CannotDisableSelf
+        if user.persona == "org_admin":
+            _check_not_last_admin(session, user)
+        user.status, user.disabled_by, user.disabled_at = "disabled", by, func.now()
+    else:
+        user.status, user.disabled_by, user.disabled_at = "active", None, None
+    return True
+
+
+def _check_not_last_admin(session: Session, user: User) -> None:
+    # Locks the tenant's active org admins, so two concurrent changes can't both pass.
+    admins = session.scalars(
+        select(User.id)
+        .where(
+            User.tenant_id == user.tenant_id,
+            User.persona == "org_admin",
+            User.status == "active",
+        )
+        .with_for_update()
+    ).all()
+    if list(admins) == [user.id]:
+        raise LastOrgAdmin
+
+
+# --- Tenants ---
 
 
 def get_tenant(session: Session, slug: str) -> Tenant | None:
@@ -49,72 +167,93 @@ def list_tenants(session: Session) -> Sequence[Tenant]:
 
 
 def create_tenant(
-    session: Session, *, slug: str, name: str, tenant_id: UUID | None = None
+    session: Session,
+    *,
+    slug: str,
+    name: str,
+    created_by: UUID | None = None,
+    tenant_id: UUID | None = None,
 ) -> Tenant | None:
-    """Return None if the slug is taken."""
-    values = {"slug": slug, "name": name} | ({"id": tenant_id} if tenant_id else {})
+    """Return None if the slug is taken. The eval tooling passes a fixed tenant_id."""
+    values = {"slug": slug, "name": name, "created_by": created_by}
     tenant_id = session.scalar(
         insert(Tenant)
-        .values(**values)
+        .values(**values, **({"id": tenant_id} if tenant_id else {}))
         .on_conflict_do_nothing(index_elements=["slug"])
         .returning(Tenant.id)
     )
     return session.get(Tenant, tenant_id) if tenant_id else None
 
 
-def delete_tenant(session: Session, tenant: Tenant) -> None:
-    """Everything else that belongs to the tenant must be gone already. Audit entries stay,
-    without their link to it."""
-    session.execute(delete(Membership).where(Membership.tenant_id == tenant.id))
-    session.execute(update(AuditLog).where(AuditLog.tenant_id == tenant.id).values(tenant_id=None))
-    session.delete(tenant)
-    session.flush()
+# --- Invitations ---
 
 
-def get_role(session: Session, *, tenant_id: UUID, user_id: UUID) -> str | None:
-    return session.scalar(
-        select(Membership.role).where(
-            Membership.tenant_id == tenant_id, Membership.user_id == user_id
-        )
+def list_invitations(session: Session, tenant_id: UUID) -> Sequence[Invitation]:
+    """Open invitations, including ones that expired without being accepted."""
+    return session.scalars(
+        select(Invitation)
+        .where(Invitation.tenant_id == tenant_id, Invitation.status == "pending")
+        .order_by(Invitation.created_at.desc(), Invitation.id)
+    ).all()
+
+
+def is_expired(invitation: Invitation, now: datetime) -> bool:
+    return invitation.status == "expired" or (
+        invitation.status == "pending" and invitation.expires_at <= now
     )
 
 
-def list_user_tenants(session: Session, user_id: UUID) -> list[tuple[Tenant, str]]:
-    rows = session.execute(
-        select(Tenant, Membership.role)
-        .join(Membership, Membership.tenant_id == Tenant.id)
-        .where(Membership.user_id == user_id)
-        .order_by(Tenant.name, Tenant.id)
-    )
-    return [(tenant, role) for tenant, role in rows]
-
-
-def list_members(session: Session, tenant_id: UUID) -> list[tuple[User, str]]:
-    rows = session.execute(
-        select(User, Membership.role)
-        .join(Membership, Membership.user_id == User.id)
-        .where(Membership.tenant_id == tenant_id)
-        .order_by(User.email, User.id)
-    )
-    return [(user, role) for user, role in rows]
-
-
-def set_member(session: Session, *, tenant_id: UUID, user_id: UUID, role: str) -> None:
-    """Add the user to the tenant, or change the role they have there."""
+def create_invitation(
+    session: Session, *, tenant_id: UUID, email: str, persona: OrgPersona, invited_by: UUID
+) -> Invitation:
+    email = email.lower()
+    if session.scalar(select(User.id).where(User.email == email)) is not None:
+        raise AlreadyHasAccount
+    # An expired invitation no longer counts. Marking it frees the email for a new one.
     session.execute(
-        insert(Membership)
-        .values(tenant_id=tenant_id, user_id=user_id, role=role)
-        .on_conflict_do_update(index_elements=["tenant_id", "user_id"], set_={"role": role})
+        update(Invitation)
+        .where(
+            Invitation.email == email,
+            Invitation.status == "pending",
+            Invitation.expires_at <= func.now(),
+        )
+        .values(status="expired")
     )
+    invitation_id = session.scalar(
+        insert(Invitation)
+        .values(
+            tenant_id=tenant_id,
+            email=email,
+            persona=persona,
+            invited_by=invited_by,
+            expires_at=func.now() + INVITATION_LIFETIME,
+        )
+        .on_conflict_do_nothing(
+            index_elements=["email"], index_where=Invitation.status == "pending"
+        )
+        .returning(Invitation.id)
+    )
+    if invitation_id is None:
+        raise AlreadyInvited
+    return session.get_one(Invitation, invitation_id)
 
 
-def remove_member(session: Session, *, tenant_id: UUID, user_id: UUID) -> bool:
-    removed = session.execute(
-        delete(Membership)
-        .where(Membership.tenant_id == tenant_id, Membership.user_id == user_id)
-        .returning(Membership.user_id)
+def revoke_invitation(session: Session, *, tenant_id: UUID, invitation_id: UUID) -> bool:
+    """False if there is no open invitation with this ID in the tenant."""
+    revoked = session.scalar(
+        update(Invitation)
+        .where(
+            Invitation.id == invitation_id,
+            Invitation.tenant_id == tenant_id,
+            Invitation.status == "pending",
+        )
+        .values(status="revoked", revoked_at=func.now())
+        .returning(Invitation.id)
     )
-    return removed.first() is not None
+    return revoked is not None
+
+
+# --- Audit log ---
 
 
 def record_audit(
@@ -123,8 +262,17 @@ def record_audit(
     actor_user_id: UUID,
     tenant_id: UUID | None,
     action: str,
-    target: str | None = None,
+    target_type: str | None = None,
+    target_id: str | None = None,
+    details: dict[str, Any] | None = None,
 ) -> None:
     session.add(
-        AuditLog(actor_user_id=actor_user_id, tenant_id=tenant_id, action=action, target=target)
+        AuditLog(
+            actor_user_id=actor_user_id,
+            tenant_id=tenant_id,
+            action=action,
+            target_type=target_type,
+            target_id=target_id,
+            details=details,
+        )
     )
