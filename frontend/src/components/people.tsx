@@ -265,8 +265,8 @@ export function Members({ scope, myId }: { scope: PeopleScope; myId?: string }) 
         !members.error && <Skeleton className="h-24" />
       )}
       <p className="text-muted-foreground text-sm">
-        Org admins and members can currently do the same things with documents and questions. Only
-        org admins manage people.
+        Members ask questions and read documents. Org admins also add and delete documents, and
+        manage people.
       </p>
       <ConfirmDialog
         open={toDisable.open}

@@ -19,7 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { unwrap, useApi, type Answer } from "@/lib/api";
 import { count, timeAgo } from "@/lib/format";
-import { isWorking, keys, useDocuments, useHistory } from "@/lib/queries";
+import { isWorking, keys, useCanEditDocuments, useDocuments, useHistory } from "@/lib/queries";
 
 const MAX_QUESTION = 2000;
 
@@ -36,6 +36,7 @@ export function Chat({ slug }: { slug: string }) {
   const api = useApi();
   const queries = useQueryClient();
   const documents = useDocuments(slug);
+  const canEdit = useCanEditDocuments();
   const history = useHistory(slug);
   const [asked, setAsked] = useState<Exchange[]>([]); // since the page was opened
   const [draft, setDraft] = useState("");
@@ -168,7 +169,7 @@ export function Chat({ slug }: { slug: string }) {
           (documents.isPending || history.isPending ? (
             <Loading />
           ) : (
-            <Welcome slug={slug} ready={ready} working={working > 0} />
+            <Welcome slug={slug} ready={ready} working={working > 0} canEdit={canEdit} />
           ))}
         {exchanges.map((exchange, index) => (
           <article
@@ -254,7 +255,7 @@ export function Chat({ slug }: { slug: string }) {
           )}
         </div>
         <p id="question-hint" className="text-muted-foreground mt-2 text-center text-xs">
-          <Hint slug={slug} nothingToSearch={nothingToSearch} working={working} />
+          <Hint slug={slug} nothingToSearch={nothingToSearch} working={working} canEdit={canEdit} />
         </p>
       </form>
     </main>
@@ -265,11 +266,16 @@ function Hint({
   slug,
   nothingToSearch,
   working,
+  canEdit,
 }: {
   slug: string;
   nothingToSearch: boolean;
   working: number;
+  canEdit: boolean;
 }): ReactNode {
+  if (nothingToSearch && working === 0 && !canEdit) {
+    return "There is nothing to search yet. Your org admins add the documents.";
+  }
   if (nothingToSearch && working === 0) {
     return (
       <>
@@ -288,12 +294,30 @@ function Hint({
   return "Each question is answered on its own, so include what it's about.";
 }
 
-function Welcome({ slug, ready, working }: { slug: string; ready: number; working: boolean }) {
+function Welcome({
+  slug,
+  ready,
+  working,
+  canEdit,
+}: {
+  slug: string;
+  ready: number;
+  working: boolean;
+  canEdit: boolean;
+}) {
   if (ready > 0) {
     return (
       <Message title="What would you like to know?">
         Answers come only from your {ready === 1 ? "document" : `${ready} documents`}, and every
         statement links to the passage it came from.
+      </Message>
+    );
+  }
+  if (!canEdit && !working) {
+    return (
+      <Message title="No documents yet">
+        Your org admins add the documents that questions are answered from. You can ask as soon as
+        the first one is ready.
       </Message>
     );
   }

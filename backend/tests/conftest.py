@@ -165,8 +165,8 @@ def make_document(tenant: Tenant, title: str = "Doc", content_hash: str = "h") -
 
 @pytest.fixture
 def world(session: Session) -> SimpleNamespace:
-    """Tenants a and b, each with one document; an org admin and a member in a, a member in
-    b, and the super admin ("owner")."""
+    """Tenants a and b, each with one document, an org admin, and a member; and the super
+    admin ("owner")."""
     a, b = Tenant(slug="a", name="A"), Tenant(slug="b", name="B")
     session.add_all([a, b])
     session.flush()
@@ -180,6 +180,7 @@ def world(session: Session) -> SimpleNamespace:
         for name, tenant, persona in (
             ("admin_a", a, "org_admin"),
             ("member_a", a, "org_member"),
+            ("admin_b", b, "org_admin"),
             ("member_b", b, "org_member"),
             ("owner", None, "super_admin"),
         )

@@ -24,7 +24,7 @@ BACKUPS = b"# Backups\n\nBackups run every night at two and are kept for 35 days
 LUNCH = b"# Lunch\n\nThe cafeteria serves lunch from noon."
 
 
-def upload(client, data=BACKUPS, name="ops.md", tenant="a", user="member_a"):
+def upload(client, data=BACKUPS, name="ops.md", tenant="a", user="admin_a"):
     return client.post(
         f"/tenants/{tenant}/documents", files={"file": (name, data)}, headers=as_user(user)
     )
@@ -65,7 +65,7 @@ def run_job(session: Session, storage: LocalStorage, llm: FakeLLM, monkeypatch):
 def add(client, session, run_job):
     """Upload and process a document, returning its ID."""
 
-    def add(data=BACKUPS, name="ops.md", tenant="a", user="member_a") -> UUID:
+    def add(data=BACKUPS, name="ops.md", tenant="a", user="admin_a") -> UUID:
         response = upload(client, data, name, tenant, user)
         assert response.status_code == 202, response.text
         run_job(jobs(session)[-1])
@@ -89,7 +89,7 @@ def test_upload_stores_the_file_and_queues_a_job(client, session, storage, world
     assert response.status_code == 202
     assert (body["title"], body["docType"], body["status"]) == ("Ops Guide", "md", "pending")
     document = session.get(Document, UUID(body["id"]))
-    assert document.uploaded_by == world.member_a.id
+    assert document.uploaded_by == world.admin_a.id
     assert document.storage_path.startswith(f"{world.a.id}/docs/")
     assert storage.read(document.storage_path) == BACKUPS
     assert jobs(session) == [{"tenant_id": str(world.a.id), "document_id": body["id"]}]
@@ -116,7 +116,7 @@ def test_failure_to_queue_stores_nothing(client, session, storage, world, monkey
 def test_duplicates(client, session, world, add) -> None:
     first = add()
     assert upload(client).status_code == 409
-    assert upload(client, tenant="b", user="member_b").status_code == 202
+    assert upload(client, tenant="b", user="admin_b").status_code == 202
 
     # A failed document can be uploaded again, and waiting twice queues one job.
     session.get(Document, first).status = "failed"
@@ -233,7 +233,7 @@ def test_document_deleted_during_processing(session, client, storage, llm, world
 
     def delete_meanwhile(*args, **kwargs):
         url = f"/tenants/a/documents/{document_id}"
-        assert client.delete(url, headers=as_user("member_a")).status_code == 204
+        assert client.delete(url, headers=as_user("admin_a")).status_code == 204
         return embed(*args, **kwargs)
 
     llm.embed_documents = delete_meanwhile
@@ -247,13 +247,13 @@ def test_delete(session, client, storage, world, add) -> None:
     document_id = add()
     url = f"/tenants/a/documents/{document_id}"
     foreign = f"/tenants/b/documents/{document_id}"
-    assert client.delete(foreign, headers=as_user("member_b")).status_code == 404
+    assert client.delete(foreign, headers=as_user("admin_b")).status_code == 404
     assert session.scalar(select(func.count()).select_from(Chunk)) == 1
 
-    assert client.delete(url, headers=as_user("member_a")).status_code == 204
+    assert client.delete(url, headers=as_user("admin_a")).status_code == 204
     assert session.scalar(select(func.count()).select_from(Chunk)) == 0
     assert not any(storage._root.rglob("*.md"))
-    assert client.delete(url, headers=as_user("member_a")).status_code == 404
+    assert client.delete(url, headers=as_user("admin_a")).status_code == 404
 
 
 # --- Asking ---
@@ -330,7 +330,7 @@ def test_no_documents_means_no_model_call(client, llm, world) -> None:
 
 
 def test_one_tenants_documents_never_reach_another(client, session, llm, world, add) -> None:
-    add(b"The secret launch code is 4711.", "secret.md", tenant="b", user="member_b")
+    add(b"The secret launch code is 4711.", "secret.md", tenant="b", user="admin_b")
     body = ask(client, "What is the secret launch code?").json()
     assert body["answered"] is False
     assert llm.prompts == []  # a has no chunks at all
@@ -420,7 +420,7 @@ def upload_as(client, choice, data=LUNCH, name="ops.md"):
         "/tenants/a/documents",
         files={"file": (name, data)},
         data={"sameName": choice},
-        headers=as_user("member_a"),
+        headers=as_user("admin_a"),
     )
 
 
@@ -442,16 +442,16 @@ def test_retry_uses_the_stored_file(client, session, llm, world, run_job) -> Non
     session.commit()
 
     llm.error = None
-    response = client.post(document_url(document.id, "/retry"), headers=as_user("member_a"))
+    response = client.post(document_url(document.id, "/retry"), headers=as_user("admin_a"))
     body = response.json()
     assert (response.status_code, body["status"], body["error"]) == (202, "pending", None)
     run_job(jobs(session)[0])
     assert document.status == "ready"
 
-    again = client.post(document_url(document.id, "/retry"), headers=as_user("member_a"))
+    again = client.post(document_url(document.id, "/retry"), headers=as_user("admin_a"))
     assert again.status_code == 409
     foreign = document_url(document.id, "/retry", tenant="b")
-    assert client.post(foreign, headers=as_user("member_b")).status_code == 404
+    assert client.post(foreign, headers=as_user("admin_b")).status_code == 404
 
 
 def test_opening_the_original_file(client, storage, world) -> None:
@@ -475,7 +475,7 @@ def test_same_name_is_a_question_for_the_user(client, session, world, add) -> No
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "name_taken"
     assert upload(client, LUNCH, "ops.html").status_code == 202  # another type
-    assert upload(client, LUNCH, tenant="b", user="member_b").status_code == 202
+    assert upload(client, LUNCH, tenant="b", user="admin_b").status_code == 202
     assert upload_as(client, "nonsense", b"# Other").status_code == 422
 
 

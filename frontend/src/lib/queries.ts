@@ -18,6 +18,13 @@ export function useMe() {
   return useQuery({ queryKey: keys.me, queryFn: () => unwrap(api.GET("/me")) });
 }
 
+/** Members only read documents; org admins and the super admin change them. False until
+ * known, so members never see buttons that would fail. */
+export function useCanEditDocuments(): boolean {
+  const me = useMe();
+  return !!me.data && me.data.persona !== "org_member";
+}
+
 export function useDocuments(slug: string) {
   const api = useApi();
   return useQuery({

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import NO_INVITATION
+from app.auth.dependencies import NO_INVITATION, ONLY_ORG_ADMINS
 from app.db.models import AuditLog, Invitation, User
 from app.main import app
 from app.tenants import service as tenants
@@ -151,6 +151,28 @@ def test_another_tenants_user_gets_no_access(client: TestClient, world) -> None:
     missing = client.get("/tenants/nope/documents", headers=as_user("member_b"))
     assert existing.status_code == missing.status_code == 403
     assert existing.json() == missing.json()
+
+
+def test_members_read_and_ask_but_change_no_documents(client, session, world) -> None:
+    member, doc = as_user("member_a"), f"/tenants/a/documents/{world.doc_a.id}"
+    for method, path in [
+        ("POST", "/tenants/a/documents"),
+        ("POST", f"{doc}/retry"),
+        ("DELETE", doc),
+    ]:
+        response = client.request(method, path, headers=member)
+        assert (response.status_code, response.json()["detail"]) == (
+            403,
+            ONLY_ORG_ADMINS,
+        ), (method, path)
+    assert client.get("/tenants/a/documents", headers=member).status_code == 200
+    assert client.get(doc, headers=member).status_code == 200
+    assert client.get("/tenants/a/queries", headers=member).status_code == 200
+    question = {"question": "Anything?"}
+    assert client.post("/tenants/a/query", json=question, headers=member).status_code == 200
+
+    # The org admin can.
+    assert client.delete(doc, headers=as_user("admin_a")).status_code == 204
 
 
 def test_every_tenant_route_rejects_other_tenants_users(client: TestClient, world) -> None:

@@ -109,20 +109,21 @@ Facts read from vendor pages on 2026-12-13:
 - `super_admin` must choose a tenant explicitly and goes through the same tenant-scoped queries. Never skip the tenant filter. Cross-tenant pages live under `/admin/*`.
 - Record super admin actions inside a tenant in `audit_log`.
 - Invite only. The first sign-in creates the `users` row from an open invitation for the person's verified Clerk email. Without one, they get a 403 and no row. Tenants and users are never deleted: tenants are suspended, users disabled.
-- Routes check permissions, not roles:
+- Routes check permissions, not personas (`backend/app/auth/permissions.py`):
 
 ```python
-TENANT_MEMBER = {"query:run", "documents:read", "documents:write"}
-ROLE_PERMISSIONS = {
-    "org_admin": TENANT_MEMBER,   # later: | {"members:manage"}
-    "user": TENANT_MEMBER,
-}
+MEMBER = {"query:run", "documents:read"}
+ORG_ADMIN = MEMBER | {"documents:write", "members:manage", "members:disable"}
+SUPER_ADMIN_PERMISSIONS = ORG_ADMIN - {"members:disable"}   # in any tenant, audited
 ```
 
-| Action | super_admin | org_admin | user |
+| Action | super_admin | org_admin | org_member |
 |---|---|---|---|
-| Ask questions; upload and delete documents | any tenant | own tenant | own tenant |
-| Create tenants, assign users and roles | yes | no | no |
+| Ask questions; read documents | any tenant | own tenant | own tenant |
+| Upload, retry, and delete documents | any tenant | own tenant | no |
+| Invite people, change personas | any tenant | own tenant | no |
+| Disable and re-enable people | no | own tenant | no |
+| Create, rename, and suspend tenants | yes | no | no |
 | Evals, index settings, model choice | yes | no | no |
 | Usage and cost across tenants | yes | no | no |
 

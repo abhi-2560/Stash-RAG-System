@@ -37,6 +37,7 @@ def unauthorized() -> HTTPException:
 
 
 NO_INVITATION = "You don't have access. Ask your administrator to invite you."
+ONLY_ORG_ADMINS = "Only org admins can do this."
 
 
 def get_current_user(
@@ -107,9 +108,12 @@ def require_tenant(permission: Permission) -> Callable[..., TenantContext]:
         tenant = tenants.get_tenant(session, tenant_slug)
         own = tenant is not None and user.tenant_id == tenant.id
 
-        if own and permission in PERSONA_PERMISSIONS[user.persona]:
+        if own:
             if tenant.status == "suspended":
                 raise HTTPException(403, "This organization is suspended.")
+            if permission not in PERSONA_PERMISSIONS[user.persona]:
+                # Safe to say: they already know the organization exists.
+                raise HTTPException(403, ONLY_ORG_ADMINS)
             return TenantContext(tenant_id=tenant.id, user_id=user.id)
 
         if user.persona == "super_admin" and permission in SUPER_ADMIN_PERMISSIONS:

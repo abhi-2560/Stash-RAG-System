@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { addDocuments, ask, callApi, deleteDocument, dialog } from "./app";
+import { addDocuments, ask, callApi, deleteDocument, dialog, row } from "./app";
 import { signedIn, testUser, type Role } from "./users";
 
 // One story in order: nobody has access, the owner invites them, and suspends the
@@ -66,19 +66,54 @@ test("the owner creates an organization and invites both", async ({ browser }) =
   await expect(page.getByText("That address is already taken.")).toBeVisible();
 });
 
+test("a member without documents is told who adds them", async ({ browser }) => {
+  const page = await open(browser, "member", "/");
+  await expect(page).toHaveURL(`/t/${SLUG}/chat`);
+  await expect(page.getByRole("heading", { name: "No documents yet" })).toBeVisible();
+  await page.getByRole("link", { name: "Documents", exact: true }).click();
+  await expect(page.getByText("Your org admins add the documents")).toBeVisible();
+  await expect(page.getByLabel("Files to upload")).toHaveCount(0);
+});
+
+test("the org admin adds a document and asks", async ({ browser }) => {
+  const page = await open(browser, "orgAdmin", "/");
+  await expect(page).toHaveURL(`/t/${SLUG}/chat`);
+  await expect(page.getByText("Add a document to get started")).toBeVisible();
+  await addDocuments(page, SLUG, "operations.md");
+  await page.getByRole("link", { name: "Ask", exact: true }).click();
+  await expect(await ask(page, "How long are backups kept?")).toContainText("35 days");
+});
+
+test("a member reads and asks, but changes no documents", async ({ browser }) => {
+  const page = await open(browser, "member", `/t/${SLUG}/documents`);
+  await expect(row(page, "operations")).toContainText("Ready");
+  await expect(page.getByLabel("Files to upload")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Delete operations" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^(Open|Download) operations$/ })).toBeVisible();
+
+  await page.getByRole("link", { name: "Ask", exact: true }).click();
+  await expect(await ask(page, "How long are backups kept?")).toContainText("35 days");
+
+  // Straight to the API, as someone bypassing the page would.
+  const { body: documents } = await callApi(page, "GET", `/tenants/${SLUG}/documents`);
+  for (const [method, path] of [
+    ["DELETE", `/tenants/${SLUG}/documents/${documents[0].id}`],
+    ["POST", `/tenants/${SLUG}/documents/${documents[0].id}/retry`],
+  ] as const) {
+    const { status, body } = await callApi(page, method, path);
+    expect([status, body.detail], `${method} ${path}`).toEqual([
+      403,
+      "Only org admins can do this.",
+    ]);
+  }
+});
+
+test("the org admin deletes the document", async ({ browser }) => {
+  const page = await open(browser, "orgAdmin", `/t/${SLUG}/documents`);
+  await deleteDocument(page, "operations");
+});
+
 for (const role of ["member", "orgAdmin"] as const) {
-  test(`${role} can upload, ask, and delete in their organization`, async ({ browser }) => {
-    const page = await open(browser, role, "/");
-    await expect(page).toHaveURL(`/t/${SLUG}/chat`);
-    await expect(page.getByText("Add a document to get started")).toBeVisible();
-    await addDocuments(page, SLUG, "operations.md");
-    await page.getByRole("link", { name: "Ask", exact: true }).click();
-    await expect(await ask(page, "How long are backups kept?")).toContainText("35 days");
-
-    await page.getByRole("link", { name: "Documents", exact: true }).click();
-    await deleteDocument(page, "operations");
-  });
-
   test(`${role} can't reach admin functions or other organizations`, async ({ browser }) => {
     const page = await open(browser, role, `/t/${SLUG}/chat`);
     await expect(page.getByLabel("Your question")).toBeVisible();

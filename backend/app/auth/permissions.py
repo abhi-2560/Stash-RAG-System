@@ -5,19 +5,24 @@ from typing import Literal
 Permission = Literal[
     "query:run",
     "documents:read",
-    "documents:write",
+    "documents:write",  # upload, retry, delete
     "members:manage",  # invite people, change personas
     "members:disable",  # disable and re-enable people
 ]
 
-# Members and org admins can still both change documents. docs/user-journeys.md makes
-# members read-only; that split comes next.
-TENANT_MEMBER: frozenset[Permission] = frozenset({"query:run", "documents:read", "documents:write"})
+# Members use the knowledge base: they ask and read, and change nothing.
+MEMBER: frozenset[Permission] = frozenset({"query:run", "documents:read"})
+# Org admins also look after its documents and its people.
+ORG_ADMIN: frozenset[Permission] = MEMBER | {
+    "documents:write",
+    "members:manage",
+    "members:disable",
+}
 
 PERSONA_PERMISSIONS: dict[str, frozenset[Permission]] = {
-    "org_admin": TENANT_MEMBER | {"members:manage", "members:disable"},
-    "org_member": TENANT_MEMBER,
+    "org_admin": ORG_ADMIN,
+    "org_member": MEMBER,
 }
 
 # What the super admin may do in any tenant. Always audited. Never disabling people.
-SUPER_ADMIN_PERMISSIONS: frozenset[Permission] = TENANT_MEMBER | {"members:manage"}
+SUPER_ADMIN_PERMISSIONS: frozenset[Permission] = ORG_ADMIN - {"members:disable"}

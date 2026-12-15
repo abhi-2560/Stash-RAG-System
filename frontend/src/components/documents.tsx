@@ -20,13 +20,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, unwrap, useApi, type Document } from "@/lib/api";
 import { timeAgo, UPLOAD_EXTENSIONS, uploadProblem } from "@/lib/format";
 import { isViewable, useOpenDocument } from "@/lib/open-document";
-import { isWorking, keys, useDocuments } from "@/lib/queries";
+import { isWorking, keys, useCanEditDocuments, useDocuments } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 export function Documents({ slug }: { slug: string }) {
   const api = useApi();
   const queries = useQueryClient();
   const documents = useDocuments(slug);
+  const canEdit = useCanEditDocuments();
   const toDelete = useDialog<Document>();
 
   async function remove() {
@@ -45,7 +46,7 @@ export function Documents({ slug }: { slug: string }) {
   return (
     <main className="mx-auto max-w-5xl space-y-6 px-4 py-8">
       <h1 className="text-xl font-semibold">Documents</h1>
-      <Upload slug={slug} />
+      {canEdit && <Upload slug={slug} />}
       {!documents.data ? (
         <div className="space-y-2">
           <Skeleton className="h-14" />
@@ -53,7 +54,9 @@ export function Documents({ slug }: { slug: string }) {
         </div>
       ) : documents.data.length === 0 ? (
         <p className="text-muted-foreground py-8 text-center">
-          No documents yet. The ones you add will be listed here.
+          {canEdit
+            ? "No documents yet. The ones you add will be listed here."
+            : "No documents yet. Your org admins add the documents that questions are answered from."}
         </p>
       ) : (
         <ul className="divide-y border-y">
@@ -62,7 +65,7 @@ export function Documents({ slug }: { slug: string }) {
               key={document.id}
               slug={slug}
               document={document}
-              onDelete={() => toDelete.show(document)}
+              onDelete={canEdit ? () => toDelete.show(document) : undefined}
             />
           ))}
         </ul>
@@ -87,7 +90,8 @@ function Row({
 }: {
   slug: string;
   document: Document;
-  onDelete: () => void;
+  /** Only for people who may change documents: it also offers retrying. */
+  onDelete?: () => void;
 }) {
   const api = useApi();
   const queries = useQueryClient();
@@ -125,7 +129,7 @@ function Row({
             {isWorking(document) && document.replaceOlder && " · replaces the older version"}
           </p>
         )}
-        {document.status === "failed" && (
+        {document.status === "failed" && onDelete && (
           <Button
             variant="outline"
             size="sm"
@@ -151,15 +155,17 @@ function Row({
         >
           {isViewable(document) ? <ExternalLink /> : <Download />}
         </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          title="Delete"
-          aria-label={`Delete ${document.title}`}
-          onClick={onDelete}
-        >
-          <Trash2 />
-        </Button>
+        {onDelete && (
+          <Button
+            variant="ghost"
+            size="icon"
+            title="Delete"
+            aria-label={`Delete ${document.title}`}
+            onClick={onDelete}
+          >
+            <Trash2 />
+          </Button>
+        )}
       </div>
     </li>
   );
