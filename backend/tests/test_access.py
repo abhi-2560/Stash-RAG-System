@@ -175,6 +175,18 @@ def test_members_read_and_ask_but_change_no_documents(client, session, world) ->
     assert client.delete(doc, headers=as_user("admin_a")).status_code == 204
 
 
+def test_platform_summary(client, session, world) -> None:
+    world.b.status = "suspended"
+    session.commit()
+    assert client.get("/admin/summary", headers=as_user("owner")).json() == {
+        "activeTenants": 1,
+        "suspendedTenants": 1,
+        "people": 4,
+        "documents": 2,
+    }
+    assert audit(session) == []
+
+
 def test_every_tenant_route_rejects_other_tenants_users(client: TestClient, world) -> None:
     """A new /tenants/... route that forgets require_tenant fails here."""
     routes = [(m, p) for m, p in api_routes() if p.startswith("/tenants/")]

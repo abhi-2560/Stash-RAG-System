@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, Square } from "lucide-react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   useEffect,
   useLayoutEffect,
@@ -13,13 +14,22 @@ import {
   type ReactNode,
 } from "react";
 import { AnswerView } from "@/components/answer";
+import { PageHeader } from "@/components/page";
+import { OrgTabs } from "@/components/shell";
 import { ErrorText, InlineError, Loading, LoadError, Message } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { unwrap, useApi, type Answer } from "@/lib/api";
 import { count, timeAgo } from "@/lib/format";
-import { isWorking, keys, useCanEditDocuments, useDocuments, useHistory } from "@/lib/queries";
+import {
+  isWorking,
+  keys,
+  useCanEditDocuments,
+  useDocuments,
+  useHistory,
+  useMe,
+} from "@/lib/queries";
 
 const MAX_QUESTION = 2000;
 
@@ -40,6 +50,20 @@ export function Chat({ slug }: { slug: string }) {
   const history = useHistory(slug);
   const [asked, setAsked] = useState<Exchange[]>([]); // since the page was opened
   const [draft, setDraft] = useState("");
+  const isMember = useMe().data?.persona === "org_member";
+
+  // A question started on the home page arrives in the address. It moves into the box, to
+  // be reviewed and sent from here.
+  const router = useRouter();
+  const handedOver = useSearchParams().get("q");
+  const [taken, setTaken] = useState<string | null>(null);
+  if (handedOver !== taken) {
+    setTaken(handedOver);
+    if (handedOver) setDraft(handedOver.slice(0, MAX_QUESTION));
+  }
+  useEffect(() => {
+    if (handedOver) router.replace(`/t/${slug}/chat`);
+  }, [handedOver, router, slug]);
   const main = useRef<HTMLElement>(null);
   const latest = useRef<HTMLElement>(null);
   const running = useRef<AbortController>(null);
@@ -142,9 +166,21 @@ export function Chat({ slug }: { slug: string }) {
   }
 
   return (
-    <main ref={main} className="mx-auto flex min-h-full max-w-5xl flex-col px-4">
+    <main
+      ref={main}
+      aria-busy={history.isPending}
+      className="mx-auto flex min-h-full max-w-5xl flex-col px-4 sm:px-8"
+    >
       <div className="flex-1 pb-8">
-        {exchanges.length > 0 && <h1 className="sr-only">Ask</h1>}
+        <div className="-mx-4 sm:-mx-8">
+          <OrgTabs slug={slug} />
+        </div>
+        <div className="pt-8">
+          <PageHeader
+            title="Ask"
+            description="Answers come only from the documents, with links to the passages they came from."
+          />
+        </div>
         {history.error && (
           <div className="flex flex-wrap items-center gap-3 pt-8">
             <InlineError>Your earlier questions could not be loaded.</InlineError>
@@ -256,6 +292,7 @@ export function Chat({ slug }: { slug: string }) {
         </div>
         <p id="question-hint" className="text-muted-foreground mt-2 text-center text-xs">
           <Hint slug={slug} nothingToSearch={nothingToSearch} working={working} canEdit={canEdit} />
+          {isMember && " Your organization's admins may be able to read your questions."}
         </p>
       </form>
     </main>

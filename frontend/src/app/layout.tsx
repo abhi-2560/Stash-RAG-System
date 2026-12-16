@@ -47,7 +47,18 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${instrument.variable} ${plexMono.variable} antialiased`}>
       <body>
-        <ClerkProvider signInUrl="/sign-in" signUpUrl="/sign-up" appearance={appearance}>
+        <ClerkProvider
+          signInUrl="/sign-in"
+          signUpUrl="/sign-up"
+          signInFallbackRedirectUrl="/start"
+          signUpFallbackRedirectUrl="/start"
+          afterSignOutUrl="/"
+          appearance={appearance}
+          localization={{
+            signIn: { start: { title: "Log in to rag-lab" } },
+            signUp: { start: { title: "Create your rag-lab account" } },
+          }}
+        >
           {children}
         </ClerkProvider>
       </body>

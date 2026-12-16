@@ -13,7 +13,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.db.models import AuditLog, Invitation, Tenant, User
+from app.db.models import AuditLog, Document, Invitation, Tenant, User
 
 OrgPersona = Literal["org_admin", "org_member"]
 TenantStatus = Literal["active", "suspended"]
@@ -164,6 +164,18 @@ def get_tenant(session: Session, slug: str) -> Tenant | None:
 
 def list_tenants(session: Session) -> Sequence[Tenant]:
     return session.scalars(select(Tenant).order_by(Tenant.name, Tenant.id)).all()
+
+
+def platform_counts(session: Session) -> dict[str, int]:
+    def count(model: type, *where) -> int:
+        return session.scalar(select(func.count()).select_from(model).where(*where)) or 0
+
+    return {
+        "active_tenants": count(Tenant, Tenant.status == "active"),
+        "suspended_tenants": count(Tenant, Tenant.status == "suspended"),
+        "people": count(User, User.persona != "super_admin"),
+        "documents": count(Document),
+    }
 
 
 def create_tenant(

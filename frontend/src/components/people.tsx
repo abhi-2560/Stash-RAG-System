@@ -1,9 +1,10 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { ConfirmDialog, useDialog } from "@/components/confirm-dialog";
+import { Card, Page, PageHeader, StatusBadge } from "@/components/page";
+import { OrgTabs } from "@/components/shell";
 import { ErrorText, Loading, LoadError, Message } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,34 +27,31 @@ export function OrgMembers({ slug }: { slug: string }) {
   const me = useMe();
   if (me.error && !me.data) return <LoadError error={me.error} retry={() => me.refetch()} />;
   if (!me.data) return <Loading />;
-  if (me.data.persona === "super_admin") {
-    return (
-      <main>
-        <Message
-          title="Manage people from the Admin page"
-          action={
-            <Button asChild variant="outline">
-              <Link href="/admin">Open Admin</Link>
-            </Button>
-          }
-        />
-      </main>
-    );
-  }
-  if (me.data.persona !== "org_admin" || me.data.tenant?.slug !== slug) {
+  const superAdmin = me.data.persona === "super_admin";
+  if (!superAdmin && (me.data.persona !== "org_admin" || me.data.tenant?.slug !== slug)) {
     return (
       <main>
         <Message title="Only org admins can manage people" />
       </main>
     );
   }
-  const scope: PeopleScope = { slug, by: "org_admin" };
+  const scope: PeopleScope = { slug, by: superAdmin ? "super_admin" : "org_admin" };
   return (
-    <main className="mx-auto max-w-3xl space-y-8 px-4 py-8">
-      <h1 className="text-xl font-semibold">Members</h1>
-      <Invitations scope={scope} />
-      <Members scope={scope} myId={me.data.id} />
-    </main>
+    <>
+      <OrgTabs slug={slug} />
+      <Page>
+        <PageHeader
+          title="Members"
+          description="Invite people by email, and choose what each person can do."
+        />
+        <Card>
+          <Invitations scope={scope} />
+        </Card>
+        <Card>
+          <Members scope={scope} myId={me.data.id} />
+        </Card>
+      </Page>
+    </>
   );
 }
 
@@ -140,8 +138,9 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
               </span>
               <span className="text-muted-foreground text-sm">
                 {PERSONAS[invitation.persona]}
-                {invitation.expired ? " · expired" : !invitation.emailed && " · not emailed"}
+                {!invitation.expired && !invitation.emailed && " · not emailed"}
               </span>
+              <StatusBadge status={invitation.expired ? "expired" : "invited"} />
               <Button
                 variant="ghost"
                 size="sm"
@@ -227,13 +226,12 @@ export function Members({ scope, myId }: { scope: PeopleScope; myId?: string }) 
                       {isMe && <span className="text-muted-foreground"> (you)</span>}
                     </p>
                     <p className="text-muted-foreground text-sm">
-                      {disabled
-                        ? "Disabled"
-                        : member.lastSeenAt
-                          ? `Active ${timeAgo(member.lastSeenAt)}`
-                          : "Not seen yet"}
+                      {member.lastSeenAt
+                        ? `Last seen ${timeAgo(member.lastSeenAt)}`
+                        : "Not seen yet"}
                     </p>
                   </div>
+                  <StatusBadge status={member.status} />
                   <PersonaSelect
                     label={`Role of ${member.email}`}
                     value={member.persona}

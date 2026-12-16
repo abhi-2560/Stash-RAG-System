@@ -210,7 +210,8 @@ rag-lab/                 # contents go in this root directory
 | `backend/app/worker.py` | Procrastinate app; restarts jobs of dead workers, removes old jobs |
 | `backend/app/seed.py` | Default tenant and super admin |
 | `backend/app/openapi.py` | Prints the API description for `pnpm gen:api` |
-| `frontend/src/app/` | Routes: `/`, `/sign-in`, `/sign-up`, `/t/[slug]/chat`, `/t/[slug]/documents`, `/t/[slug]/members` (org admins), `/admin` |
+| `frontend/src/app/` | Routes: `/` (public landing page), `/sign-in`, `/sign-up` (form only with an invitation link), `/start` (sends each role to its dashboard), `/t/[slug]/home`, `/t/[slug]/chat`, `/t/[slug]/documents`, `/t/[slug]/members` (org admins and super admin), `/admin` (super admin dashboard), `/admin/organizations`, `/admin/organizations/[slug]` |
+| `frontend/src/components/shell.tsx`, `page.tsx` | The app layout (role-based sidebar, no-access screens, super admin's organization tabs) and the shared page header, card, and status badge. New pages use these |
 | `frontend/src/components/` | The pages' contents, the header, and shadcn/ui in `ui/` |
 | `frontend/src/lib/` | API client, queries, citation markers, formatting, and their tests |
 | `frontend/openapi.json`, `src/lib/api-schema.ts` | Generated. Run `pnpm gen:api` after changing the API |

@@ -106,7 +106,8 @@ for (const [device, viewport] of [
     const source = page.getByRole("listitem").filter({ hasText: "Show less" });
     const passage = (await source.boundingBox())!;
     const form = (await page.locator("form").boundingBox())!;
-    expect(passage.y).toBeGreaterThan((await page.locator("header").boundingBox())!.height);
+    const area = (await page.getByRole("main").locator("..").boundingBox())!;
+    expect(passage.y).toBeGreaterThanOrEqual(area.y);
     expect(passage.y + passage.height).toBeLessThanOrEqual(form.y);
 
     await page.getByRole("button", { name: "Back to answer" }).click();

@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { Admin } from "@/components/admin";
+import { AdminDashboard } from "@/components/admin";
 
-export const metadata: Metadata = { title: "Admin" };
+export const metadata: Metadata = { title: "Dashboard" };
 
 export default function Page() {
-  return <Admin />;
+  return <AdminDashboard />;
 }

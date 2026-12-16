@@ -24,7 +24,7 @@ const NO_INVITATION = "You don't have access. Ask your administrator to invite y
 
 for (const role of ["member", "orgAdmin"] as const) {
   test(`${role} without an invitation can't do anything`, async ({ browser }) => {
-    const page = await open(browser, role, "/");
+    const page = await open(browser, role, "/start");
     await expect(page.getByRole("heading", { name: "You don't have access" })).toBeVisible();
     await expect(page.getByText(NO_INVITATION)).toBeVisible();
     await expect(page.getByRole("link", { name: "Admin" })).toBeHidden();
@@ -38,12 +38,15 @@ for (const role of ["member", "orgAdmin"] as const) {
 }
 
 test("the owner creates an organization and invites both", async ({ browser }) => {
-  const page = await open(browser, "owner", "/");
+  const page = await open(browser, "owner", "/start");
   await expect(page).toHaveURL(/\/admin$/); // the super admin has no organization
-  await page.getByLabel("New organization").fill("Acme Ünited!");
+  await page.getByRole("link", { name: "Organizations", exact: true }).click();
+  await page.getByRole("button", { name: "New organization" }).click();
+  await page.getByLabel("Organization name").fill("Acme Ünited!");
   await expect(page.getByLabel("Address: /t/…")).toHaveValue(SLUG);
   await page.getByRole("button", { name: "Create organization" }).click();
-  await expect(page.getByRole("heading", { name: "Acme Ünited!" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Acme Ünited!" })).toBeVisible();
+  await page.getByRole("link", { name: "Invite people" }).click();
 
   const invitations = page.getByRole("region", { name: "Invitations" });
   for (const [role, label] of [
@@ -62,24 +65,30 @@ test("the owner creates an organization and invites both", async ({ browser }) =
   await page.getByRole("button", { name: "Invite", exact: true }).click();
   await expect(page.getByText("This person already has an open invitation.")).toBeVisible();
 
-  await page.getByLabel("New organization").fill("Again");
+  await page.getByRole("link", { name: "Organizations", exact: true }).click();
+  await page.getByRole("button", { name: "New organization" }).click();
+  await page.getByLabel("Organization name").fill("Again");
   await page.getByLabel("Address: /t/…").fill(SLUG);
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByText("That address is already taken.")).toBeVisible();
 });
 
 test("a member without documents is told who adds them", async ({ browser }) => {
-  const page = await open(browser, "member", "/");
-  await expect(page).toHaveURL(`/t/${SLUG}/chat`);
+  const page = await open(browser, "member", "/start");
+  await expect(page).toHaveURL(`/t/${SLUG}/home`);
+  await expect(page.getByLabel("What do you want to know?")).toBeVisible();
+  await page.getByRole("link", { name: "Ask", exact: true }).click();
   await expect(page.getByRole("heading", { name: "No documents yet" })).toBeVisible();
   await page.getByRole("link", { name: "Documents", exact: true }).click();
-  await expect(page.getByText("Your org admins add the documents")).toBeVisible();
+  await expect(page.getByText("No documents yet. Your org admins add the documents")).toBeVisible();
   await expect(page.getByLabel("Files to upload")).toHaveCount(0);
 });
 
 test("the org admin adds a document and asks", async ({ browser }) => {
-  const page = await open(browser, "orgAdmin", "/");
-  await expect(page).toHaveURL(`/t/${SLUG}/chat`);
+  const page = await open(browser, "orgAdmin", "/start");
+  await expect(page).toHaveURL(`/t/${SLUG}/home`);
+  await expect(page.getByText("Documents ready")).toBeVisible();
+  await page.getByRole("link", { name: "Ask", exact: true }).click();
   await expect(page.getByText("Add a document to get started")).toBeVisible();
   await addDocuments(page, SLUG, "operations.md");
   await page.getByRole("link", { name: "Ask", exact: true }).click();
@@ -119,7 +128,7 @@ for (const role of ["member", "orgAdmin"] as const) {
   test(`${role} can't reach admin functions or other organizations`, async ({ browser }) => {
     const page = await open(browser, role, `/t/${SLUG}/chat`);
     await expect(page.getByLabel("Your question")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Admin" })).toBeHidden();
+    await expect(page.getByRole("link", { name: "Organizations" })).toBeHidden();
 
     // Straight to the API with a valid token, as someone bypassing the page would.
     const self = testUser(role);
@@ -145,15 +154,18 @@ for (const role of ["member", "orgAdmin"] as const) {
 test("the owner can open any organization, and only one at a time", async ({ browser }) => {
   const page = await open(browser, "owner", `/t/${SLUG}/documents`);
   await addDocuments(page, SLUG, "operations.md");
-  await page.getByRole("button", { name: "Acme Ünited!" }).click();
-  await page.getByRole("menuitem", { name: "Default" }).click();
+  await page.getByRole("link", { name: "Organizations", exact: true }).click();
+  await page.getByRole("link", { name: /Default/ }).click();
+  await page
+    .getByRole("navigation", { name: "Organization" })
+    .getByRole("link", { name: "Documents" })
+    .click();
   await expect(page).toHaveURL("/t/default/documents");
   await expect(page.getByText("No documents yet.")).toBeVisible();
 });
 
 test("the owner sees who joined, and changes who the org admin is", async ({ browser }) => {
-  const owner = await open(browser, "owner", "/admin");
-  await owner.getByRole("button", { name: "Acme Ünited!", exact: true }).click();
+  const owner = await open(browser, "owner", `/t/${SLUG}/members`);
   await expect(
     owner.getByRole("region", { name: "Invitations" }).getByRole("listitem"),
   ).toHaveCount(0);
@@ -199,13 +211,13 @@ test("the org admin disables a member, who is shut out at once, and enables them
   await expect(await ask(member, "When do backups run?")).toContainText(
     "Your account has been disabled.",
   );
-  await member.goto("/");
+  await member.goto("/start");
   await expect(member.getByText("Your account has been disabled.")).toBeVisible();
 
   await admin.getByRole("button", { name: `Enable ${email}` }).click();
   await expect(admin.getByRole("button", { name: `Disable ${email}` })).toBeVisible();
-  await member.goto("/");
-  await expect(member).toHaveURL(`/t/${SLUG}/chat`);
+  await member.goto("/start");
+  await expect(member).toHaveURL(`/t/${SLUG}/home`);
   await member.goto(`/t/${SLUG}/members`);
   await expect(member.getByText("Only org admins can manage people")).toBeVisible();
 });
@@ -214,8 +226,7 @@ test("suspending shuts people out at once, even on an open page", async ({ brows
   const member = await open(browser, "member", `/t/${SLUG}/chat`);
   await expect(await ask(member, "How long are backups kept?")).toContainText("35 days");
 
-  const owner = await open(browser, "owner", "/admin");
-  await owner.getByRole("button", { name: "Acme Ünited!", exact: true }).click();
+  const owner = await open(browser, "owner", `/admin/organizations/${SLUG}`);
   await owner.getByRole("button", { name: "Suspend Acme Ünited!" }).click();
   await dialog(owner).getByRole("button", { name: "Suspend organization" }).click();
   await expect(owner.getByText("Suspended: its people can't use it")).toBeVisible();
@@ -223,13 +234,22 @@ test("suspending shuts people out at once, even on an open page", async ({ brows
   await expect(await ask(member, "When do backups run?")).toContainText(
     "This organization is suspended.",
   );
-  await member.goto("/");
+  await member.goto("/start");
   await expect(
     member.getByRole("heading", { name: "This organization is suspended" }),
   ).toBeVisible();
 
   await owner.getByRole("button", { name: "Make Acme Ünited! active again" }).click();
   await expect(owner.getByRole("button", { name: "Suspend Acme Ünited!" })).toBeVisible();
-  await member.goto("/");
-  await expect(member).toHaveURL(`/t/${SLUG}/chat`);
+  await member.goto("/start");
+  await expect(member).toHaveURL(`/t/${SLUG}/home`);
+});
+
+test("a question started on the home page arrives in Ask, ready to send", async ({ browser }) => {
+  const page = await open(browser, "member", "/start");
+  await page.getByLabel("What do you want to know?").fill("How long are backups kept?");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page).toHaveURL(`/t/${SLUG}/chat`);
+  await expect(page.getByLabel("Your question")).toHaveValue("How long are backups kept?");
+  await expect(page.getByText("admins may be able to read your questions")).toBeVisible();
 });

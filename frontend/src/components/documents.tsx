@@ -4,6 +4,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Download, ExternalLink, FileUp, LoaderCircle, RotateCw, Trash2, X } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ConfirmDialog, useDialog } from "@/components/confirm-dialog";
+import { Page, PageHeader, StatusBadge } from "@/components/page";
+import { OrgTabs } from "@/components/shell";
 import { ErrorText, InlineError, LoadError } from "@/components/states";
 import {
   AlertDialog,
@@ -44,42 +46,52 @@ export function Documents({ slug }: { slug: string }) {
     return <LoadError error={documents.error} retry={() => documents.refetch()} />;
   }
   return (
-    <main className="mx-auto max-w-5xl space-y-6 px-4 py-8">
-      <h1 className="text-xl font-semibold">Documents</h1>
-      {canEdit && <Upload slug={slug} />}
-      {!documents.data ? (
-        <div className="space-y-2">
-          <Skeleton className="h-14" />
-          <Skeleton className="h-14" />
-        </div>
-      ) : documents.data.length === 0 ? (
-        <p className="text-muted-foreground py-8 text-center">
-          {canEdit
-            ? "No documents yet. The ones you add will be listed here."
-            : "No documents yet. Your org admins add the documents that questions are answered from."}
-        </p>
-      ) : (
-        <ul className="divide-y border-y">
-          {documents.data.map((document) => (
-            <Row
-              key={document.id}
-              slug={slug}
-              document={document}
-              onDelete={canEdit ? () => toDelete.show(document) : undefined}
-            />
-          ))}
-        </ul>
-      )}
-      <ConfirmDialog
-        open={toDelete.open}
-        title={`Delete “${toDelete.item?.title}”?`}
-        description="It will no longer be used for answers. This can't be undone."
-        confirm="Delete document"
-        cancel="Keep document"
-        action={remove}
-        onClose={toDelete.close}
-      />
-    </main>
+    <>
+      <OrgTabs slug={slug} />
+      <Page>
+        <PageHeader
+          title="Documents"
+          description={
+            canEdit
+              ? "The files that questions are answered from. PDF, Word, HTML or Markdown."
+              : "The files that your answers come from. Your org admins keep them up to date."
+          }
+        />
+        {canEdit && <Upload slug={slug} />}
+        {!documents.data ? (
+          <div className="space-y-2">
+            <Skeleton className="h-14" />
+            <Skeleton className="h-14" />
+          </div>
+        ) : documents.data.length === 0 ? (
+          <p className="text-muted-foreground py-8 text-center">
+            {canEdit
+              ? "No documents yet. The ones you add will be listed here."
+              : "No documents yet. Your org admins add the documents that questions are answered from."}
+          </p>
+        ) : (
+          <ul className="divide-y border-y">
+            {documents.data.map((document) => (
+              <Row
+                key={document.id}
+                slug={slug}
+                document={document}
+                onDelete={canEdit ? () => toDelete.show(document) : undefined}
+              />
+            ))}
+          </ul>
+        )}
+        <ConfirmDialog
+          open={toDelete.open}
+          title={`Delete “${toDelete.item?.title}”?`}
+          description="It will no longer be used for answers. This can't be undone."
+          confirm="Delete document"
+          cancel="Keep document"
+          action={remove}
+          onClose={toDelete.close}
+        />
+      </Page>
+    </>
   );
 }
 
@@ -125,7 +137,7 @@ function Row({
             )}
             {document.status === "pending" && "Waiting to be processed"}
             {document.status === "processing" && "Reading the document"}
-            {document.status === "ready" && `Ready · added ${timeAgo(document.createdAt)}`}
+            {document.status === "ready" && `Added ${timeAgo(document.createdAt)}`}
             {isWorking(document) && document.replaceOlder && " · replaces the older version"}
           </p>
         )}
@@ -144,6 +156,7 @@ function Row({
         )}
         {error && <ErrorText error={error} />}
       </div>
+      <StatusBadge status={document.status as "pending" | "processing" | "ready" | "failed"} />
       <div className="flex shrink-0">
         <Button
           variant="ghost"

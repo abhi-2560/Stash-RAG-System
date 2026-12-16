@@ -34,10 +34,12 @@ async function onlyReady(page: Page, title: string) {
 }
 
 test("creating an organization, and inviting someone who never comes", async ({ page }) => {
-  await page.goto("/admin");
-  await page.getByLabel("New organization").fill("Workflows");
+  await page.goto("/admin/organizations");
+  await page.getByRole("button", { name: "New organization" }).click();
+  await page.getByLabel("Organization name").fill("Workflows");
   await page.getByRole("button", { name: "Create organization" }).click();
-  await expect(page.getByRole("heading", { name: "Workflows" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Workflows" })).toBeVisible();
+  await page.getByRole("link", { name: "Invite people" }).click();
 
   const email = "raglab-e2e-nobody+clerk_test@example.com";
   const invitations = page.getByRole("region", { name: "Invitations" });
@@ -55,8 +57,7 @@ test("creating an organization, and inviting someone who never comes", async ({ 
 });
 
 test("suspending asks first", async ({ page }) => {
-  await page.goto("/admin");
-  await page.getByRole("button", { name: "Workflows", exact: true }).click();
+  await page.goto(`/admin/organizations/${SLUG}`);
   await page.getByRole("button", { name: "Suspend Workflows" }).click();
   await dialog(page).getByRole("button", { name: "Keep it active" }).click();
   await expect(dialog(page)).toBeHidden();
@@ -252,8 +253,7 @@ test("files dropped anywhere during an upload are added, and leaving asks", asyn
 });
 
 test("renaming and suspending an organization", async ({ page }) => {
-  await page.goto("/admin");
-  await page.getByRole("button", { name: "Workflows", exact: true }).click();
+  await page.goto(`/admin/organizations/${SLUG}`);
   await page.getByRole("button", { name: "Rename Workflows" }).click();
   await page.getByLabel("New name").fill("Renamed");
   await page.getByRole("button", { name: "Save" }).click();
@@ -263,7 +263,7 @@ test("renaming and suspending an organization", async ({ page }) => {
   await page.getByRole("button", { name: "Suspend Renamed" }).click();
   await dialog(page).getByRole("button", { name: "Suspend organization" }).click();
   await expect(dialog(page)).toBeHidden();
-  await expect(page.getByRole("button", { name: "Renamed · suspended" })).toBeVisible();
+  await expect(page.getByText("Suspended: its people can't use it")).toBeVisible();
   // Nothing is deleted, and the super admin can still look inside.
   await page.goto(DOCUMENTS);
   await documentsLoaded(page);

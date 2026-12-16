@@ -863,6 +863,33 @@
         }
       }
     },
+    "/admin/summary": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get Summary",
+        "description": "Platform-wide counts for the super admin's dashboard. No tenant's content.",
+        "operationId": "get_summary_admin_summary_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/admin/tenants": {
       "get": {
         "tags": [
@@ -1805,6 +1832,35 @@
           "status"
         ],
         "title": "StatusIn"
+      },
+      "SummaryOut": {
+        "properties": {
+          "activeTenants": {
+            "type": "integer",
+            "title": "Activetenants"
+          },
+          "suspendedTenants": {
+            "type": "integer",
+            "title": "Suspendedtenants"
+          },
+          "people": {
+            "type": "integer",
+            "title": "People"
+          },
+          "documents": {
+            "type": "integer",
+            "title": "Documents"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "activeTenants",
+          "suspendedTenants",
+          "people",
+          "documents"
+        ],
+        "title": "SummaryOut"
       },
       "TenantIn": {
         "properties": {

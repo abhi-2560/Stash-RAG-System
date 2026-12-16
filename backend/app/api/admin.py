@@ -66,6 +66,22 @@ def tenant_from_path(tenant_slug: str, session: DbSession) -> Tenant:
 TenantFromPath = Annotated[Tenant, Depends(tenant_from_path)]
 
 
+# --- Dashboard ---
+
+
+class SummaryOut(ApiModel):
+    active_tenants: int
+    suspended_tenants: int
+    people: int
+    documents: int
+
+
+@router.get("/summary")
+def get_summary(session: DbSession) -> SummaryOut:
+    """Platform-wide counts for the super admin's dashboard. No tenant's content."""
+    return SummaryOut(**tenants.platform_counts(session))
+
+
 # --- Tenants ---
 
 

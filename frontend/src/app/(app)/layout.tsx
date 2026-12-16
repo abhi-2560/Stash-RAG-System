@@ -1,16 +1,13 @@
 import { auth } from "@clerk/nextjs/server";
 import { Suspense, type ReactNode } from "react";
-import { Header } from "@/components/header";
 import { Providers } from "@/components/providers";
+import { Shell } from "@/components/shell";
 
 export default function AppLayout({ children }: LayoutProps<"/">) {
   return (
     <Suspense>
       <SignedIn>
-        <div className="flex h-dvh flex-col">
-          <Header />
-          <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
-        </div>
+        <Shell>{children}</Shell>
       </SignedIn>
     </Suspense>
   );
