@@ -210,15 +210,7 @@ def create_invitation(
     if session.scalar(select(User.id).where(User.email == email)) is not None:
         raise AlreadyHasAccount
     # An expired invitation no longer counts. Marking it frees the email for a new one.
-    session.execute(
-        update(Invitation)
-        .where(
-            Invitation.email == email,
-            Invitation.status == "pending",
-            Invitation.expires_at <= func.now(),
-        )
-        .values(status="expired")
-    )
+    expire_old_invitations(session, email)
     invitation_id = session.scalar(
         insert(Invitation)
         .values(
@@ -238,19 +230,39 @@ def create_invitation(
     return session.get_one(Invitation, invitation_id)
 
 
-def revoke_invitation(session: Session, *, tenant_id: UUID, invitation_id: UUID) -> bool:
-    """False if there is no open invitation with this ID in the tenant."""
-    revoked = session.scalar(
-        update(Invitation)
+def get_open_invitation(
+    session: Session, *, tenant_id: UUID, invitation_id: UUID
+) -> Invitation | None:
+    """A pending invitation of this tenant, locked until the caller commits."""
+    return session.scalar(
+        select(Invitation)
         .where(
             Invitation.id == invitation_id,
             Invitation.tenant_id == tenant_id,
             Invitation.status == "pending",
         )
-        .values(status="revoked", revoked_at=func.now())
-        .returning(Invitation.id)
+        .with_for_update()
     )
-    return revoked is not None
+
+
+def revoke_invitation(invitation: Invitation) -> None:
+    invitation.status, invitation.revoked_at = "revoked", func.now()
+
+
+def expire_old_invitations(session: Session, email: str) -> list[str]:
+    """Mark this email's expired invitations so. Returns the Clerk invitation IDs among
+    them, whose emailed links should stop working too."""
+    expired = session.execute(
+        update(Invitation)
+        .where(
+            Invitation.email == email.lower(),
+            Invitation.status == "pending",
+            Invitation.expires_at <= func.now(),
+        )
+        .values(status="expired")
+        .returning(Invitation.clerk_invitation_id)
+    )
+    return [clerk_id for clerk_id in expired.scalars() if clerk_id]
 
 
 # --- Audit log ---

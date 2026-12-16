@@ -15,10 +15,11 @@ from sqlalchemy.orm import Session
 
 from app.api.query import get_answer_model, get_llm
 from app.auth.clerk import (
+    ClerkRejected,
     ClerkUnavailable,
     InvalidToken,
     Profile,
-    get_clerk_users,
+    get_clerk_api,
     get_token_verifier,
 )
 from app.config import ClerkSettings, GeminiSettings, get_settings, sqlalchemy_url
@@ -128,7 +129,16 @@ class FakeVerifier:
         return token
 
 
-class FakeClerkUsers:
+class FakeClerk:
+    """Clerk's Backend API. Records invitations instead of sending email. Put an email in
+    `refuses` to have Clerk refuse to invite it, or set `down` to make Clerk unreachable."""
+
+    def __init__(self) -> None:
+        self.invited: list[dict] = []
+        self.revoked: list[str] = []
+        self.refuses: set[str] = set()
+        self.down = False
+
     def profile(self, clerk_user_id: str) -> Profile | None:
         if clerk_user_id == "user_deleted":
             raise InvalidToken
@@ -136,13 +146,31 @@ class FakeClerkUsers:
             return None
         return Profile(email=f"{clerk_user_id}@example.com", name=clerk_user_id[5:].title())
 
+    def invite(self, email: str, *, redirect_url: str, expires_in_days: int) -> str:
+        if self.down:
+            raise ClerkUnavailable
+        if email in self.refuses:
+            raise ClerkRejected("That email address is taken.")
+        self.invited.append({"email": email, "redirect_url": redirect_url, "days": expires_in_days})
+        return f"inv_{len(self.invited)}"
+
+    def revoke_invitation(self, invitation_id: str) -> None:
+        if self.down:
+            raise ClerkUnavailable
+        self.revoked.append(invitation_id)
+
 
 @pytest.fixture
-def client(session: Session, storage: LocalStorage, llm: "FakeLLM"):
+def clerk() -> FakeClerk:
+    return FakeClerk()
+
+
+@pytest.fixture
+def client(session: Session, storage: LocalStorage, llm: "FakeLLM", clerk: FakeClerk):
     app.dependency_overrides = {
         get_session: lambda: session,
         get_token_verifier: FakeVerifier,
-        get_clerk_users: FakeClerkUsers,
+        get_clerk_api: lambda: clerk,
         get_storage: lambda: storage,
         get_llm: lambda: llm,
         get_answer_model: lambda: "fake-model",

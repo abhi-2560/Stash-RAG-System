@@ -1,12 +1,15 @@
 """An org admin manages the people of their own tenant: invitations, personas, disabling."""
 
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
 import pytest
 from conftest import as_user
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import AuditLog, User
+from app.db.models import AuditLog, Invitation, User
 
 
 def audit(session: Session) -> list[tuple[str, str | None, str | None]]:
@@ -197,3 +200,90 @@ def test_the_super_admin_cant_disable_anyone(client, session, world) -> None:
 def test_bad_statuses_are_rejected(client, world, body) -> None:
     url = f"/tenants/a/members/{world.member_a.id}/status"
     assert client.put(url, json=body, headers=as_user("admin_a")).status_code == 422
+
+
+# --- Invitation emails, through Clerk ---
+
+
+def post_invitation(client: TestClient, email: str = "new@example.com", actor: str = "admin_a"):
+    body = {"email": email, "persona": "org_member"}
+    return client.post("/tenants/a/invitations", json=body, headers=as_user(actor))
+
+
+def test_inviting_has_clerk_email_a_sign_up_link(client, session, world, clerk) -> None:
+    response = post_invitation(client)
+    assert response.status_code == 201
+    body = response.json()
+    assert (body["emailed"], body["emailProblem"]) == (True, None)
+    (sent,) = clerk.invited
+    assert (sent["email"], sent["days"]) == ("new@example.com", 7)
+    assert sent["redirect_url"].endswith("/sign-up")
+    session.rollback()
+    invitation = session.get(Invitation, UUID(body["id"]))
+    assert invitation.clerk_invitation_id == "inv_1"
+    listed = client.get("/tenants/a/invitations", headers=as_user("admin_a")).json()
+    assert [i["emailed"] for i in listed] == [True]
+
+
+def test_when_clerk_refuses_the_invitation_is_kept_without_email(
+    client, session, world, clerk
+) -> None:
+    clerk.refuses.add("known@example.com")
+    response = post_invitation(client, "known@example.com")
+    assert response.status_code == 201
+    body = response.json()
+    assert (body["emailed"], body["emailProblem"]) == (False, "That email address is taken.")
+    session.rollback()
+    (details,) = session.scalars(
+        select(AuditLog.details).where(AuditLog.action == "invitation.create")
+    )
+    assert details["emailed"] is False
+
+
+def test_when_clerk_is_down_nothing_is_saved(client, session, world, clerk) -> None:
+    clerk.down = True
+    response = post_invitation(client)
+    assert (response.status_code, response.json()["detail"]) == (
+        503,
+        "The invitation email couldn't be sent. Try again.",
+    )
+    session.rollback()
+    assert session.scalars(select(Invitation)).all() == []
+    assert audit(session) == []
+
+
+def test_cancelling_also_cancels_the_emailed_link(client, session, world, clerk) -> None:
+    emailed = post_invitation(client).json()["id"]
+    clerk.refuses.add("known@example.com")
+    not_emailed = post_invitation(client, "known@example.com").json()["id"]
+
+    clerk.down = True
+    url = f"/tenants/a/invitations/{emailed}"
+    assert client.delete(url, headers=as_user("admin_a")).status_code == 503
+    assert len(client.get("/tenants/a/invitations", headers=as_user("admin_a")).json()) == 2
+
+    clerk.down = False
+    assert client.delete(url, headers=as_user("admin_a")).status_code == 204
+    url = f"/tenants/a/invitations/{not_emailed}"
+    assert client.delete(url, headers=as_user("admin_a")).status_code == 204
+    assert clerk.revoked == ["inv_1"]  # the other had no link
+
+
+def test_inviting_again_after_expiry_cancels_the_old_link(client, session, world, clerk) -> None:
+    first = post_invitation(client).json()["id"]
+    session.rollback()
+    session.get(Invitation, UUID(first)).expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    session.commit()
+
+    assert post_invitation(client).json()["emailed"] is True
+    assert clerk.revoked == ["inv_1"]
+    assert [i["email"] for i in clerk.invited] == ["new@example.com"] * 2
+
+
+def test_the_super_admin_invites_through_clerk_too(client, world, clerk) -> None:
+    body = {"email": "boss@example.com", "persona": "org_admin"}
+    response = client.post("/admin/tenants/b/invitations", json=body, headers=as_user("owner"))
+    assert response.json()["emailed"] is True
+    url = f"/admin/tenants/b/invitations/{response.json()['id']}"
+    assert client.delete(url, headers=as_user("owner")).status_code == 204
+    assert clerk.revoked == ["inv_1"]

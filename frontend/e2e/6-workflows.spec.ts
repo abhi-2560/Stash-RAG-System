@@ -43,6 +43,8 @@ test("creating an organization, and inviting someone who never comes", async ({ 
   const invitations = page.getByRole("region", { name: "Invitations" });
   await page.getByLabel("Email to invite").fill(email);
   await page.getByRole("button", { name: "Invite", exact: true }).click();
+  // Clerk never delivers mail to +clerk_test addresses, but does create the invitation.
+  await expect(page.getByText(`Invitation email sent to ${email}.`)).toBeVisible();
   await expect(invitations.getByRole("listitem")).toContainText(email);
   await page.getByRole("button", { name: `Cancel the invitation for ${email}` }).click();
   await expect(invitations.getByRole("listitem")).toHaveCount(0);

@@ -266,6 +266,7 @@ The other modules in the planned layout don't exist yet. Create each one when it
 - **Auth (step 2):**
   - Tenant routes are `/tenants/{tenant_slug}/...`. `require_tenant("<permission>")` is the only way for a route to get a tenant ID.
   - Clerk tokens carry no email, so it is read from Clerk's API at first sign-in. Later email changes in Clerk are not picked up.
+  - Inviting saves the invitation, then asks Clerk (`POST /v1/invitations`, 7 days, `ignore_existing: false`) to email a sign-up link to `<first FRONTEND_ORIGINS>/sign-up`. If Clerk refuses, usually because the email already has a Clerk account, the invitation is kept without an email and the admin sees Clerk's reason: signing in is enough to join. If Clerk can't be reached, nothing is saved (503). Cancelling revokes the Clerk invitation first. Clerk Restricted mode is not yet turned on (a dashboard setting).
   - People without access get the same 403 whether or not the tenant exists.
   - A super admin is audited whenever they enter a tenant through super admin power. In a tenant where they are an ordinary member, they act as a member and are not logged.
   - `/me` returns the persona and the one tenant (`null` for the super admin). Someone without an invitation gets a 403 from every route, and the start page shows it.

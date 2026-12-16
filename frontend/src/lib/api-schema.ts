@@ -244,7 +244,8 @@ export interface paths {
         put?: never;
         /**
          * Create Invitation
-         * @description The person joins this organization when they first sign in with this email.
+         * @description Clerk emails the person a sign-up link. They join this organization when they first
+         *     sign in with this email.
          */
         post: operations["create_invitation_tenants__tenant_slug__invitations_post"];
         delete?: never;
@@ -358,7 +359,8 @@ export interface paths {
         put?: never;
         /**
          * Create Invitation
-         * @description The person joins this organization when they first sign in with this email.
+         * @description Clerk emails the person a sign-up link. They join this organization when they first
+         *     sign in with this email.
          */
         post: operations["create_invitation_admin_tenants__tenant_slug__invitations_post"];
         delete?: never;
@@ -448,6 +450,37 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** InvitationCreatedOut */
+        InvitationCreatedOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /**
+             * Persona
+             * @enum {string}
+             */
+            persona: "org_admin" | "org_member";
+            /** Emailed */
+            emailed: boolean;
+            /** Expired */
+            expired: boolean;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Emailproblem */
+            emailProblem: string | null;
+        };
         /** InvitationIn */
         InvitationIn: {
             /** Email */
@@ -472,6 +505,8 @@ export interface components {
              * @enum {string}
              */
             persona: "org_admin" | "org_member";
+            /** Emailed */
+            emailed: boolean;
             /** Expired */
             expired: boolean;
             /**
@@ -1119,7 +1154,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InvitationOut"];
+                    "application/json": components["schemas"]["InvitationCreatedOut"];
                 };
             };
             /** @description Validation Error */
@@ -1370,7 +1405,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InvitationOut"];
+                    "application/json": components["schemas"]["InvitationCreatedOut"];
                 };
             };
             /** @description Validation Error */

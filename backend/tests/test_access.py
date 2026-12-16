@@ -93,7 +93,7 @@ def test_closed_invitations_are_not_accepted(client, session, world, change) -> 
     if change == "expired":
         invitation.expires_at = datetime.now(UTC) - timedelta(seconds=1)
     else:
-        tenants.revoke_invitation(session, tenant_id=world.a.id, invitation_id=invitation.id)
+        tenants.revoke_invitation(invitation)
     session.commit()
     assert client.get("/me", headers=as_user("new")).status_code == 403
     assert tenants.get_user_by_clerk_id(session, "user_new") is None

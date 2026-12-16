@@ -55,6 +55,8 @@ test("the owner creates an organization and invites both", async ({ browser }) =
     await choose(page, "Invite as", label);
     await page.getByRole("button", { name: "Invite", exact: true }).click();
     await expect(invitations.getByRole("listitem").filter({ hasText: email })).toContainText(label);
+    // They already have Clerk accounts, so Clerk sends no sign-up link: they just sign in.
+    await expect(page.getByText(`No email was sent to ${email}`)).toBeVisible();
   }
   await page.getByLabel("Email to invite").fill(testUser("member").email);
   await page.getByRole("button", { name: "Invite", exact: true }).click();

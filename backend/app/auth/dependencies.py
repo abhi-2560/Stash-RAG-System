@@ -16,11 +16,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.auth.clerk import (
+    ClerkApi,
     ClerkUnavailable,
-    ClerkUsers,
     InvalidToken,
     TokenVerifier,
-    get_clerk_users,
+    get_clerk_api,
     get_token_verifier,
 )
 from app.auth.permissions import PERSONA_PERMISSIONS, SUPER_ADMIN_PERMISSIONS, Permission
@@ -43,7 +43,7 @@ ONLY_ORG_ADMINS = "Only org admins can do this."
 def get_current_user(
     session: DbSession,
     verifier: Annotated[TokenVerifier, Depends(get_token_verifier)],
-    clerk_users: Annotated[ClerkUsers, Depends(get_clerk_users)],
+    clerk: Annotated[ClerkApi, Depends(get_clerk_api)],
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> User:
     """Verify the token and return our user row. On first sign-in the row is created from
@@ -55,7 +55,7 @@ def get_current_user(
         clerk_user_id = verifier.verify(credentials.credentials)
         user = tenants.get_user_by_clerk_id(session, clerk_user_id)
         if user is None:
-            profile = clerk_users.profile(clerk_user_id)
+            profile = clerk.profile(clerk_user_id)
             if profile is None:
                 raise HTTPException(403, "Verify your email address first.")
             user = tenants.accept_invitation(

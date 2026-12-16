@@ -80,6 +80,7 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
       await refresh();
     },
   });
+  const sent = invite.data;
 
   const revoke = useMutation({
     mutationFn: (id: string) => {
@@ -121,6 +122,13 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
         </Button>
       </form>
       {invite.error && <ErrorText error={invite.error} />}
+      {sent && (
+        <p role="status" className="text-sm">
+          {sent.emailed
+            ? `Invitation email sent to ${sent.email}.`
+            : `No email was sent to ${sent.email}: ${sent.emailProblem ?? "Clerk refused it."} If they already have an account, signing in with this email is enough to join.`}
+        </p>
+      )}
       {revoke.error && <ErrorText error={revoke.error} />}
       {invitations.error && <ErrorText error={invitations.error} />}
       {invitations.data && invitations.data.length > 0 && (
@@ -132,7 +140,7 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
               </span>
               <span className="text-muted-foreground text-sm">
                 {PERSONAS[invitation.persona]}
-                {invitation.expired && " · expired"}
+                {invitation.expired ? " · expired" : !invitation.emailed && " · not emailed"}
               </span>
               <Button
                 variant="ghost"
@@ -148,8 +156,8 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
         </ul>
       )}
       <p className="text-muted-foreground text-sm">
-        People join when they sign up or sign in with the invited email. No email is sent yet: send
-        them the sign-up link yourself.
+        Each person gets an email with a sign-up link, valid for 7 days. They join when they sign up
+        or sign in with the invited email.
       </p>
     </section>
   );
