@@ -108,8 +108,7 @@ Routes ask for a permission, never a role.
 | `documents:write`: upload, retry, delete | ✅ (audited) | ✅ | ❌ |
 | `members:manage`: invite, change roles | ✅ | ✅ | ❌ |
 | `members:disable`: disable and re-enable people | ❌ | ✅ (own organization) | ❌ |
-| `queries:read_all`: every member's questions | ✅ (audited) | ✅ | ❌ |
-| `insights:read`: organization usage | ✅ | ✅ | ❌ |
+| `insights:read`: every member's questions with who asked, and counts by outcome | ✅ (audited) | ✅ | ❌ |
 | Platform: organizations, models, index, evals, audit log | ✅ | ❌ | ❌ |
 
 ## Navigation

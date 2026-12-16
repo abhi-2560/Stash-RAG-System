@@ -5,10 +5,11 @@ org_admin and org_member, unknown fields are rejected, and tenants are suspended
 deleted.
 """
 
-from typing import Annotated, Literal
+from datetime import datetime
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field, model_validator
 
 from app.api import members
@@ -80,6 +81,49 @@ class SummaryOut(ApiModel):
 def get_summary(session: DbSession) -> SummaryOut:
     """Platform-wide counts for the super admin's dashboard. No tenant's content."""
     return SummaryOut(**tenants.platform_counts(session))
+
+
+# --- Audit log ---
+
+AuditCategory = Literal["organizations", "people", "invitations", "documents", "visits"]
+
+
+class AuditEntryOut(ApiModel):
+    id: int
+    action: str
+    created_at: datetime
+    actor_email: str
+    tenant_name: str | None
+    # Whom or what it was about: an email, a document's title, or a visited address.
+    target: str | None
+    details: dict[str, Any] | None
+
+
+@router.get("/audit-log")
+def list_audit_log(
+    session: DbSession,
+    category: AuditCategory | None = None,
+    tenant: str | None = None,
+    before: int | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[AuditEntryOut]:
+    """Newest first. Without a category, every change but not the super admin's visits. For
+    older entries, pass the ID of the last one as `before`."""
+    rows = tenants.list_audit(
+        session, category=category, tenant_slug=tenant, before=before, limit=limit
+    )
+    return [
+        AuditEntryOut(
+            id=entry.id,
+            action=entry.action,
+            created_at=entry.created_at,
+            actor_email=actor.email,
+            tenant_name=where.name if where else None,
+            target=target,
+            details=entry.details,
+        )
+        for entry, actor, where, target in rows
+    ]
 
 
 # --- Tenants ---

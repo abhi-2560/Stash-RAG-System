@@ -2,8 +2,10 @@
 
 import { SignOutButton, UserButton } from "@clerk/nextjs";
 import {
+  BarChart3,
   Building2,
   FileText,
+  History,
   House,
   LayoutDashboard,
   Menu,
@@ -38,6 +40,12 @@ function itemsFor(me: Me): Item[] {
         icon: Building2,
         active: (path) => path.startsWith("/admin/organizations") || path.startsWith("/t/"),
       },
+      {
+        href: "/admin/audit-log",
+        label: "Audit log",
+        icon: History,
+        active: at("/admin/audit-log"),
+      },
     ];
   }
   if (!me.tenant) return [];
@@ -52,7 +60,9 @@ function itemsFor(me: Me): Item[] {
     page("home", "Home", House),
     page("chat", "Ask", MessageSquare),
     page("documents", "Documents", FileText),
-    ...(me.persona === "org_admin" ? [page("members", "Members", Users)] : []),
+    ...(me.persona === "org_admin"
+      ? [page("members", "Members", Users), page("insights", "Insights", BarChart3)]
+      : []),
   ];
 }
 
@@ -216,6 +226,7 @@ function Tabs({ slug }: { slug: string }) {
     [`/t/${slug}/chat`, "Ask"],
     [`/t/${slug}/documents`, "Documents"],
     [`/t/${slug}/members`, "Members"],
+    [`/t/${slug}/insights`, "Insights"],
   ];
   return (
     <div className="bg-card border-b px-4 pt-3 sm:px-8">

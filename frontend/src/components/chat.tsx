@@ -292,7 +292,7 @@ export function Chat({ slug }: { slug: string }) {
         </div>
         <p id="question-hint" className="text-muted-foreground mt-2 text-center text-xs">
           <Hint slug={slug} nothingToSearch={nothingToSearch} working={working} canEdit={canEdit} />
-          {isMember && " Your organization's admins may be able to read your questions."}
+          {isMember && " Your organization's admins can see your questions, with your name."}
         </p>
       </form>
     </main>

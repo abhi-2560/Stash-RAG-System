@@ -46,6 +46,8 @@ const STATUSES = {
   processing: ["Processing", "busy"],
   invited: ["Invited", "busy"],
   failed: ["Failed", "bad"],
+  answered: ["Answered", "good"],
+  noAnswer: ["No answer found", "busy"],
   suspended: ["Suspended", "bad"],
   disabled: ["Disabled", "quiet"],
   expired: ["Expired", "quiet"],

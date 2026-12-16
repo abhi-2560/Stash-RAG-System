@@ -3,14 +3,15 @@
 import time
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
+from datetime import timedelta
 from uuid import UUID
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 
-from app.db.models import Query
+from app.db.models import Query, User
 from app.documents.indexes import get_active_index
-from app.providers.llm import LLMClient
+from app.providers.llm import LLMClient, LLMError
 from app.providers.vector_store import Hit, PgVectorStore
 from app.rag.prompt import (
     CITE_REMINDER,
@@ -111,13 +112,34 @@ def generate_answer(llm: LLMClient, *, question: str, hits: list[Hit], model: st
 def ask(
     session: Session, llm: LLMClient, *, tenant_id: UUID, user_id: UUID, question: str, model: str
 ) -> tuple[Query, Answer]:
-    """Answer a user's question and save it. Caller commits."""
+    """Answer a user's question and save it. Caller commits, except when the model fails:
+    then the question is saved as failed here, and the error is raised."""
     started = time.perf_counter()
     index = get_search_index(session, tenant_id)
-    hits = (
-        retrieve(session, llm, tenant_id=tenant_id, question=question, index=index) if index else []
-    )
-    answer = generate_answer(llm, question=question, hits=hits, model=model)
+    try:
+        hits = (
+            retrieve(session, llm, tenant_id=tenant_id, question=question, index=index)
+            if index
+            else []
+        )
+        answer = generate_answer(llm, question=question, hits=hits, model=model)
+    except LLMError as exc:
+        session.rollback()
+        session.add(
+            Query(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                index_version_id=index.version_id if index else None,
+                question=question,
+                outcome="error",
+                # For whoever debugs it. May quote the provider, so it is never shown.
+                error=f"{type(exc).__name__}: {exc}"[:500],
+                model=model,
+                latency_ms=round((time.perf_counter() - started) * 1000),
+            )
+        )
+        session.commit()
+        raise
     query = Query(
         tenant_id=tenant_id,
         user_id=user_id,
@@ -139,10 +161,11 @@ def ask(
 def list_queries(
     session: Session, *, tenant_id: UUID, user_id: UUID, limit: int, before: UUID | None = None
 ) -> Sequence[Query]:
-    """One person's own questions, newest first. `before` is the ID of the oldest one seen."""
+    """One person's own questions, newest first, without the ones that failed. `before` is
+    the ID of the oldest one seen."""
     statement = (
         select(Query)
-        .where(Query.tenant_id == tenant_id, Query.user_id == user_id)
+        .where(Query.tenant_id == tenant_id, Query.user_id == user_id, Query.outcome != "error")
         .order_by(Query.created_at.desc(), Query.id.desc())
         .limit(limit)
     )
@@ -152,6 +175,42 @@ def list_queries(
         )
         statement = statement.where(tuple_(Query.created_at, Query.id) < seen.scalar_subquery())
     return session.scalars(statement).all()
+
+
+def count_outcomes(session: Session, *, tenant_id: UUID, days: int) -> dict[str, int]:
+    rows = session.execute(
+        select(Query.outcome, func.count())
+        .where(Query.tenant_id == tenant_id, Query.created_at > func.now() - timedelta(days=days))
+        .group_by(Query.outcome)
+    )
+    return {"answered": 0, "no_answer": 0, "error": 0} | {outcome: n for outcome, n in rows}
+
+
+def list_asked(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    days: int,
+    outcome: str | None,
+    before: UUID | None,
+    limit: int,
+) -> list[tuple[Query, User]]:
+    """Everyone's questions in a tenant with who asked them, newest first."""
+    statement = (
+        select(Query, User)
+        .join(User, User.id == Query.user_id)
+        .where(Query.tenant_id == tenant_id, Query.created_at > func.now() - timedelta(days=days))
+        .order_by(Query.created_at.desc(), Query.id.desc())
+        .limit(limit)
+    )
+    if outcome is not None:
+        statement = statement.where(Query.outcome == outcome)
+    if before is not None:
+        seen = select(Query.created_at, Query.id).where(
+            Query.id == before, Query.tenant_id == tenant_id
+        )
+        statement = statement.where(tuple_(Query.created_at, Query.id) < seen.scalar_subquery())
+    return [(query, user) for query, user in session.execute(statement)]
 
 
 def _citation(number: int, hit: Hit) -> Citation:
