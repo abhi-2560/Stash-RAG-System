@@ -279,6 +279,61 @@ def expire_old_invitations(session: Session, email: str) -> list[str]:
 
 # --- Audit log ---
 
+AUDIT_CATEGORIES: dict[str, tuple[str, ...]] = {
+    "organizations": ("tenant.create", "tenant.update"),
+    "people": ("user.persona_change", "user.disable", "user.enable"),
+    "invitations": ("invitation.create", "invitation.accept", "invitation.revoke"),
+    "documents": ("document.delete",),
+    "visits": ("tenant.enter",),
+}
+
+
+def list_audit(
+    session: Session,
+    *,
+    category: str | None,
+    tenant_slug: str | None,
+    before: int | None,
+    limit: int,
+) -> list[tuple[AuditLog, User, Tenant | None, str | None]]:
+    """Entries newest first, each with who did it, where, and whom or what it was about.
+    Without a category: every change, but not the super admin's visits, which would bury
+    them."""
+    statement = (
+        select(AuditLog, User, Tenant)
+        .join(User, User.id == AuditLog.actor_user_id)
+        .outerjoin(Tenant, Tenant.id == AuditLog.tenant_id)
+        .order_by(AuditLog.id.desc())
+        .limit(limit)
+    )
+    if category is None:
+        statement = statement.where(AuditLog.action.not_in(AUDIT_CATEGORIES["visits"]))
+    else:
+        statement = statement.where(AuditLog.action.in_(AUDIT_CATEGORIES[category]))
+    if tenant_slug is not None:
+        statement = statement.where(Tenant.slug == tenant_slug)
+    if before is not None:
+        statement = statement.where(AuditLog.id < before)
+    rows = session.execute(statement).all()
+
+    def ids(kind: str) -> set[UUID]:
+        return {UUID(e.target_id) for e, _, _ in rows if e.target_type == kind and e.target_id}
+
+    names: dict[str, str] = {}
+    for model, kind in ((User, "user"), (Invitation, "invitation")):
+        if wanted := ids(kind):
+            found = session.execute(select(model.id, model.email).where(model.id.in_(wanted)))
+            names |= {str(id_): email for id_, email in found}
+
+    def target(entry: AuditLog) -> str | None:
+        if entry.target_type == "document":
+            return (entry.details or {}).get("title")
+        if entry.target_type == "request":
+            return entry.target_id
+        return names.get(entry.target_id or "")
+
+    return [(entry, user, tenant, target(entry)) for entry, user, tenant in rows]
+
 
 def record_audit(
     session: Session,

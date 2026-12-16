@@ -863,6 +863,180 @@
         }
       }
     },
+    "/tenants/{tenant_slug}/insights": {
+      "get": {
+        "tags": [
+          "insights"
+        ],
+        "summary": "Get Summary",
+        "description": "How many questions were asked in the last `days` days, by how they ended.",
+        "operationId": "get_summary_tenants__tenant_slug__insights_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 365,
+              "minimum": 1,
+              "default": 30,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__api__insights__SummaryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tenants/{tenant_slug}/insights/questions": {
+      "get": {
+        "tags": [
+          "insights"
+        ],
+        "summary": "List Questions",
+        "description": "Everyone's questions, newest first. For older ones, pass the ID of the last one as\n`before`.",
+        "operationId": "list_questions_tenants__tenant_slug__insights_questions_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 365,
+              "minimum": 1,
+              "default": 30,
+              "title": "Days"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "answered",
+                    "no_answer",
+                    "error"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 25,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AskedQuestionOut"
+                  },
+                  "title": "Response List Questions Tenants  Tenant Slug  Insights Questions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/summary": {
       "get": {
         "tags": [
@@ -877,7 +1051,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SummaryOut"
+                  "$ref": "#/components/schemas/app__api__admin__SummaryOut"
                 }
               }
             }
@@ -888,6 +1062,116 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/admin/audit-log": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Audit Log",
+        "description": "Newest first. Without a category, every change but not the super admin's visits. For\nolder entries, pass the ID of the last one as `before`.",
+        "operationId": "list_audit_log_admin_audit_log_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "organizations",
+                    "people",
+                    "invitations",
+                    "documents",
+                    "visits"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "name": "tenant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tenant"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AuditEntryOut"
+                  },
+                  "title": "Response List Audit Log Admin Audit Log Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/admin/tenants": {
@@ -1301,6 +1585,139 @@
   },
   "components": {
     "schemas": {
+      "AskedQuestionOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "answered",
+              "no_answer",
+              "error"
+            ],
+            "title": "Outcome"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "bySuperAdmin": {
+            "type": "boolean",
+            "title": "Bysuperadmin"
+          },
+          "askerName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Askername"
+          },
+          "askerEmail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Askeremail"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "question",
+          "outcome",
+          "createdAt",
+          "bySuperAdmin",
+          "askerName",
+          "askerEmail"
+        ],
+        "title": "AskedQuestionOut",
+        "description": "A question and who asked it. Not the answer, and not why it failed."
+      },
+      "AuditEntryOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "actorEmail": {
+            "type": "string",
+            "title": "Actoremail"
+          },
+          "tenantName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenantname"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "action",
+          "createdAt",
+          "actorEmail",
+          "tenantName",
+          "target",
+          "details"
+        ],
+        "title": "AuditEntryOut"
+      },
       "Body_upload_document_tenants__tenant_slug__documents_post": {
         "properties": {
           "file": {
@@ -1833,35 +2250,6 @@
         ],
         "title": "StatusIn"
       },
-      "SummaryOut": {
-        "properties": {
-          "activeTenants": {
-            "type": "integer",
-            "title": "Activetenants"
-          },
-          "suspendedTenants": {
-            "type": "integer",
-            "title": "Suspendedtenants"
-          },
-          "people": {
-            "type": "integer",
-            "title": "People"
-          },
-          "documents": {
-            "type": "integer",
-            "title": "Documents"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "activeTenants",
-          "suspendedTenants",
-          "people",
-          "documents"
-        ],
-        "title": "SummaryOut"
-      },
       "TenantIn": {
         "properties": {
           "slug": {
@@ -2028,6 +2416,59 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "app__api__admin__SummaryOut": {
+        "properties": {
+          "activeTenants": {
+            "type": "integer",
+            "title": "Activetenants"
+          },
+          "suspendedTenants": {
+            "type": "integer",
+            "title": "Suspendedtenants"
+          },
+          "people": {
+            "type": "integer",
+            "title": "People"
+          },
+          "documents": {
+            "type": "integer",
+            "title": "Documents"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "activeTenants",
+          "suspendedTenants",
+          "people",
+          "documents"
+        ],
+        "title": "SummaryOut"
+      },
+      "app__api__insights__SummaryOut": {
+        "properties": {
+          "answered": {
+            "type": "integer",
+            "title": "Answered"
+          },
+          "noAnswer": {
+            "type": "integer",
+            "title": "Noanswer"
+          },
+          "error": {
+            "type": "integer",
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "answered",
+          "noAnswer",
+          "error"
+        ],
+        "title": "SummaryOut"
       }
     },
     "securitySchemes": {

@@ -381,7 +381,7 @@ def test_model_failure(client, session, llm, world, add, error, status) -> None:
     response = ask(client)
     assert response.status_code == status
     assert "internal detail" not in response.text
-    assert session.scalar(select(func.count()).select_from(Query)) == 0
+    assert session.scalars(select(Query.outcome)).all() == ["error"]
 
 
 @pytest.mark.parametrize("question", ["", "   ", "x" * 2001])

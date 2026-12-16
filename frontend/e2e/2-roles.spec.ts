@@ -251,5 +251,5 @@ test("a question started on the home page arrives in Ask, ready to send", async 
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page).toHaveURL(`/t/${SLUG}/chat`);
   await expect(page.getByLabel("Your question")).toHaveValue("How long are backups kept?");
-  await expect(page.getByText("admins may be able to read your questions")).toBeVisible();
+  await expect(page.getByText("admins can see your questions, with your name")).toBeVisible();
 });

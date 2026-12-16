@@ -52,3 +52,48 @@ export function uploadProblem(file: { name: string; size: number }): string | nu
 export function count(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }
+
+const ROLE_NAMES: Record<string, string> = { org_admin: "org admin", org_member: "member" };
+
+type Audited = {
+  action: string;
+  target: string | null;
+  details: Record<string, unknown> | null;
+};
+
+/** One audit log entry as a sentence, without who did it or where. */
+export function describeAudit({ action, target, details }: Audited): string {
+  const d = details ?? {};
+  const who = target ?? "someone";
+  const role = (value: unknown) => ROLE_NAMES[String(value)] ?? String(value);
+  switch (action) {
+    case "tenant.create":
+      return "Created the organization";
+    case "tenant.update": {
+      const { name, status } = d as Record<string, { from: string; to: string } | undefined>;
+      const parts = [];
+      if (name) parts.push(`Renamed the organization from “${name.from}” to “${name.to}”`);
+      if (status?.to === "suspended") parts.push("Suspended the organization");
+      if (status?.to === "active") parts.push("Made the organization active again");
+      return parts.join(". ") || "Changed the organization";
+    }
+    case "tenant.enter":
+      return target ? `Opened the organization’s data (${target})` : "Opened the organization";
+    case "invitation.create":
+      return `Invited ${target ?? String(d.email ?? "someone")} as ${role(d.persona)}`;
+    case "invitation.accept":
+      return `Joined by accepting the invitation for ${who}`;
+    case "invitation.revoke":
+      return `Cancelled the invitation for ${who}`;
+    case "user.persona_change":
+      return `Changed ${who} from ${role(d.from)} to ${role(d.to)}`;
+    case "user.disable":
+      return `Disabled ${who}`;
+    case "user.enable":
+      return `Enabled ${who}`;
+    case "document.delete":
+      return target ? `Deleted the document “${target}”` : "Deleted a document";
+    default:
+      return action;
+  }
+}
