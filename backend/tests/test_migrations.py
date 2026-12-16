@@ -43,3 +43,41 @@ def test_downgrade_removes_everything_and_upgrade_works_again(fresh_url: str) ->
     command.downgrade(config, "base")
     assert user_objects(fresh_url) == []
     command.upgrade(config, "head")
+
+
+def test_questions_from_before_conversations_each_get_their_own(fresh_url: str) -> None:
+    config = alembic_config(fresh_url)
+    command.upgrade(config, "0002")
+    engine = create_engine(sqlalchemy_url(fresh_url))
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                WITH t AS (INSERT INTO tenants (slug, name) VALUES ('a', 'A') RETURNING id),
+                u AS (
+                  INSERT INTO users (clerk_user_id, tenant_id, persona, email)
+                  SELECT 'user_1', id, 'org_member', 'a@example.com' FROM t
+                  RETURNING id, tenant_id
+                )
+                INSERT INTO queries (tenant_id, user_id, question, outcome, model)
+                SELECT tenant_id, id, q, 'answered', 'm'
+                FROM u, unnest(ARRAY['How long are backups kept?', 'Who approves leave?']) q
+                """
+            )
+        )
+    command.upgrade(config, "head")
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                """
+                SELECT q.question, c.title, c.user_id = q.user_id, c.created_at = q.created_at
+                FROM queries q JOIN conversations c ON c.id = q.conversation_id
+                ORDER BY q.question
+                """
+            )
+        ).all()
+    engine.dispose()
+    assert rows == [
+        ("How long are backups kept?", "How long are backups kept?", True, True),
+        ("Who approves leave?", "Who approves leave?", True, True),
+    ]

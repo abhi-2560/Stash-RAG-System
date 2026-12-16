@@ -125,6 +125,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tenants/{tenant_slug}/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Conversations
+         * @description Your own chats in this tenant, most recently used first.
+         */
+        get: operations["list_conversations_tenants__tenant_slug__conversations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_slug}/conversations/{conversation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Rename Conversation */
+        patch: operations["rename_conversation_tenants__tenant_slug__conversations__conversation_id__patch"];
+        trace?: never;
+    };
     "/tenants/{tenant_slug}/queries": {
         parameters: {
             query?: never;
@@ -134,8 +171,8 @@ export interface paths {
         };
         /**
          * List Queries
-         * @description Your own questions in this tenant, newest first. Nobody else's, even for a super
-         *     admin. For older ones, pass the ID of the last one as `before`.
+         * @description Your own questions in this tenant, newest first, from one chat or all of them. Nobody
+         *     else's, even for a super admin. For older ones, pass the ID of the last one as `before`.
          */
         get: operations["list_queries_tenants__tenant_slug__queries_get"];
         put?: never;
@@ -484,6 +521,8 @@ export interface components {
             id: string;
             /** Question */
             question: string;
+            /** Searchquery */
+            searchQuery: string | null;
             /**
              * Outcome
              * @enum {string}
@@ -552,6 +591,26 @@ export interface components {
             page: number | null;
             /** Snippet */
             snippet: string;
+        };
+        /** ConversationIn */
+        ConversationIn: {
+            /** Title */
+            title: string;
+        };
+        /** ConversationOut */
+        ConversationOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
         };
         /** DocumentOut */
         DocumentOut: {
@@ -710,6 +769,13 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Conversationid
+             * Format: uuid
+             */
+            conversationId: string;
+            /** Searchquery */
+            searchQuery: string | null;
             /** Answer */
             answer: string;
             /** Answered */
@@ -730,6 +796,8 @@ export interface components {
         QueryIn: {
             /** Question */
             question: string;
+            /** Conversationid */
+            conversationId?: string | null;
         };
         /** QueryOut */
         QueryOut: {
@@ -738,6 +806,13 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Conversationid
+             * Format: uuid
+             */
+            conversationId: string;
+            /** Searchquery */
+            searchQuery: string | null;
             /** Answer */
             answer: string;
             /** Answered */
@@ -1083,10 +1158,81 @@ export interface operations {
             };
         };
     };
+    list_conversations_tenants__tenant_slug__conversations_get: {
+        parameters: {
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_conversation_tenants__tenant_slug__conversations__conversation_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_queries_tenants__tenant_slug__queries_get: {
         parameters: {
             query?: {
                 before?: string | null;
+                conversationId?: string | null;
                 limit?: number;
             };
             header?: never;

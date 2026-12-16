@@ -57,7 +57,7 @@ erDiagram
 |---|---|
 | Access | `tenants`, `users`, `invitations`, `audit_log` |
 | Knowledge base | `documents`, `index_versions`, `chunks` |
-| Usage | `queries`, `query_feedback` (later) |
+| Usage | `conversations`, `queries`, `query_feedback` (later) |
 | Evals (super admin) | `eval_datasets`, `eval_questions`, `eval_runs`, `eval_results`, `llm_cache` |
 
 ## Access
@@ -250,6 +250,22 @@ Later: partition by `tenant_id` once some tenant's data becomes large.
 
 ## Usage
 
+### `conversations`
+
+One person's chat in a tenant: questions that can follow on from each other. Added in migration `0003`.
+
+| Column | Type | Constraints |
+|---|---|---|
+| `id` | uuid | PK, `DEFAULT uuidv7()`; the client may choose it for a new chat |
+| `tenant_id` | uuid | NOT NULL, FK → `tenants.id` |
+| `user_id` | uuid | NOT NULL, FK → `users.id`, the owner |
+| `title` | text | NOT NULL, 1–200 characters; starts as the first question, the owner can rename it |
+| `created_at`, `updated_at` | timestamptz | NOT NULL; `updated_at` is the last answered question, for sorting |
+
+Indexes:
+- `UNIQUE (tenant_id, user_id, id)`, the target of the foreign key from `queries`
+- `(tenant_id, user_id, updated_at DESC)`: a person's list of chats
+
 ### `queries`
 
 Every question asked, with its answer. Members see their own; org admins and the super admin see all of a tenant's.
@@ -260,7 +276,9 @@ Every question asked, with its answer. Members see their own; org admins and the
 | `tenant_id` | uuid | NOT NULL, FK → `tenants.id` |
 | `user_id` | uuid | NOT NULL, FK → `users.id` (may be the super admin) |
 | `index_version_id` | int | NULL |
-| `question` | text | NOT NULL |
+| `conversation_id` | uuid | NOT NULL, the chat it belongs to |
+| `question` | text | NOT NULL, as the person typed it |
+| `search_query` | text | NULL; for a follow-up, the standalone question that was searched for |
 | `answer` | text | NULL |
 | `outcome` | text | NOT NULL, `CHECK (outcome IN ('answered', 'no_answer', 'error'))` |
 | `error` | text | NULL |
@@ -273,9 +291,11 @@ Every question asked, with its answer. Members see their own; org admins and the
 
 Foreign keys:
 - `(tenant_id, index_version_id)` → `index_versions (tenant_id, id)`
+- `(tenant_id, user_id, conversation_id)` → `conversations (tenant_id, user_id, id)`, so a question can't be in another person's chat
 
 Indexes:
 - `UNIQUE (tenant_id, id)`, the target for `query_feedback`
+- `(tenant_id, conversation_id, created_at)`: the questions of one chat
 - `(tenant_id, created_at DESC)`: all of a tenant's questions (org admin)
 - `(tenant_id, user_id, created_at DESC)`: a member's own history
 - `(tenant_id, created_at DESC) WHERE outcome = 'no_answer'`: questions the knowledge base couldn't answer

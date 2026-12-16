@@ -84,8 +84,11 @@ test("asking waits for something to search", async ({ page }) => {
 test("answers are still there after a reload, with more on request", async ({ page }) => {
   await page.goto(`/t/${SLUG}/chat`);
   await expect(page.getByRole("article")).toContainText("35 days");
+  const { body: chats } = await callApi(page, "GET", `/tenants/${SLUG}/conversations`);
+  const conversationId = chats[0].id;
   for (let n = 1; n <= 11; n++) {
-    await callApi(page, "POST", `/tenants/${SLUG}/query`, { question: `Backups kept ${n}?` });
+    const question = `Backups kept ${n}?`;
+    await callApi(page, "POST", `/tenants/${SLUG}/query`, { question, conversationId });
   }
   await page.reload();
   await expect(page.getByRole("article")).toHaveCount(10);

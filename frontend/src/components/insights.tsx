@@ -167,6 +167,11 @@ function Questions({ slug }: { slug: string }) {
                   <p className="text-sm font-medium break-words whitespace-pre-wrap">
                     {row.question}
                   </p>
+                  {row.searchQuery && (
+                    <p className="text-muted-foreground mt-1 text-sm break-words">
+                      Follow-up, searched for: {row.searchQuery}
+                    </p>
+                  )}
                   <p className="text-muted-foreground mt-1 text-xs wrap-anywhere">
                     {row.bySuperAdmin
                       ? "Super admin"

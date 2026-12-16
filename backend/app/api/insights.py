@@ -28,6 +28,8 @@ class AskedQuestionOut(ApiModel):
 
     id: UUID
     question: str
+    # For a follow-up, the full question it stood for.
+    search_query: str | None
     outcome: Outcome
     created_at: datetime
     by_super_admin: bool
@@ -60,6 +62,7 @@ def list_questions(
         AskedQuestionOut(
             id=query.id,
             question=query.question,
+            search_query=query.search_query,
             outcome=query.outcome,
             created_at=query.created_at,
             by_super_admin=user.persona == "super_admin",

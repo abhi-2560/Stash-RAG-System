@@ -378,13 +378,161 @@
         }
       }
     },
+    "/tenants/{tenant_slug}/conversations": {
+      "get": {
+        "tags": [
+          "query"
+        ],
+        "summary": "List Conversations",
+        "description": "Your own chats in this tenant, most recently used first.",
+        "operationId": "list_conversations_tenants__tenant_slug__conversations_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConversationOut"
+                  },
+                  "title": "Response List Conversations Tenants  Tenant Slug  Conversations Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tenants/{tenant_slug}/conversations/{conversation_id}": {
+      "patch": {
+        "tags": [
+          "query"
+        ],
+        "summary": "Rename Conversation",
+        "operationId": "rename_conversation_tenants__tenant_slug__conversations__conversation_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "tenant_slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/tenants/{tenant_slug}/queries": {
       "get": {
         "tags": [
           "query"
         ],
         "summary": "List Queries",
-        "description": "Your own questions in this tenant, newest first. Nobody else's, even for a super\nadmin. For older ones, pass the ID of the last one as `before`.",
+        "description": "Your own questions in this tenant, newest first, from one chat or all of them. Nobody\nelse's, even for a super admin. For older ones, pass the ID of the last one as `before`.",
         "operationId": "list_queries_tenants__tenant_slug__queries_get",
         "security": [
           {
@@ -416,6 +564,23 @@
                 }
               ],
               "title": "Before"
+            }
+          },
+          {
+            "name": "conversationId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Conversationid"
             }
           },
           {
@@ -1596,6 +1761,17 @@
             "type": "string",
             "title": "Question"
           },
+          "searchQuery": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Searchquery"
+          },
           "outcome": {
             "type": "string",
             "enum": [
@@ -1642,6 +1818,7 @@
         "required": [
           "id",
           "question",
+          "searchQuery",
           "outcome",
           "createdAt",
           "bySuperAdmin",
@@ -1784,6 +1961,48 @@
           "snippet"
         ],
         "title": "CitationOut"
+      },
+      "ConversationIn": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "ConversationIn"
+      },
+      "ConversationOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updatedat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "updatedAt"
+        ],
+        "title": "ConversationOut"
       },
       "DocumentOut": {
         "properties": {
@@ -2136,6 +2355,22 @@
             "format": "uuid",
             "title": "Id"
           },
+          "conversationId": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Conversationid"
+          },
+          "searchQuery": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Searchquery"
+          },
           "answer": {
             "type": "string",
             "title": "Answer"
@@ -2169,6 +2404,8 @@
         "type": "object",
         "required": [
           "id",
+          "conversationId",
+          "searchQuery",
           "answer",
           "answered",
           "citations",
@@ -2185,6 +2422,18 @@
             "maxLength": 2000,
             "minLength": 1,
             "title": "Question"
+          },
+          "conversationId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversationid"
           }
         },
         "additionalProperties": false,
@@ -2200,6 +2449,22 @@
             "type": "string",
             "format": "uuid",
             "title": "Id"
+          },
+          "conversationId": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Conversationid"
+          },
+          "searchQuery": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Searchquery"
           },
           "answer": {
             "type": "string",
@@ -2225,6 +2490,8 @@
         "type": "object",
         "required": [
           "id",
+          "conversationId",
+          "searchQuery",
           "answer",
           "answered",
           "citations",

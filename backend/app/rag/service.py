@@ -13,6 +13,7 @@ from app.db.models import Query, User
 from app.documents.indexes import get_active_index
 from app.providers.llm import LLMClient, LLMError
 from app.providers.vector_store import Hit, PgVectorStore
+from app.rag import conversations, followup
 from app.rag.prompt import (
     CITE_REMINDER,
     SCHEMA,
@@ -110,27 +111,51 @@ def generate_answer(llm: LLMClient, *, question: str, hits: list[Hit], model: st
 
 
 def ask(
-    session: Session, llm: LLMClient, *, tenant_id: UUID, user_id: UUID, question: str, model: str
+    session: Session,
+    llm: LLMClient,
+    *,
+    tenant_id: UUID,
+    user_id: UUID,
+    question: str,
+    model: str,
+    conversation_id: UUID | None = None,
 ) -> tuple[Query, Answer]:
-    """Answer a user's question and save it. Caller commits, except when the model fails:
-    then the question is saved as failed here, and the error is raised."""
+    """Answer a user's question in one of their conversations, or a new one, and save it.
+    Caller commits, except when the model fails: then the question is saved as failed here,
+    and the error is raised."""
     started = time.perf_counter()
+    conversation_id = conversations.get_or_create(
+        session,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        conversation_id=conversation_id,
+        question=question,
+    )
+    turns = conversations.recent_turns(
+        session, tenant_id=tenant_id, conversation_id=conversation_id
+    )
     index = get_search_index(session, tenant_id)
+    # Also keeps the conversation if the model fails below, and frees the connection.
+    session.commit()
+
+    rewrite = followup.Rewrite(None)
     try:
-        hits = (
-            retrieve(session, llm, tenant_id=tenant_id, question=question, index=index)
-            if index
-            else []
-        )
-        answer = generate_answer(llm, question=question, hits=hits, model=model)
+        hits: list[Hit] = []
+        if index:
+            rewrite = followup.rewrite(llm, turns=turns, message=question, model=model)
+            standalone = rewrite.question or question
+            hits = retrieve(session, llm, tenant_id=tenant_id, question=standalone, index=index)
+        answer = generate_answer(llm, question=rewrite.question or question, hits=hits, model=model)
     except LLMError as exc:
         session.rollback()
         session.add(
             Query(
                 tenant_id=tenant_id,
                 user_id=user_id,
+                conversation_id=conversation_id,
                 index_version_id=index.version_id if index else None,
                 question=question,
+                search_query=rewrite.question,
                 outcome="error",
                 # For whoever debugs it. May quote the provider, so it is never shown.
                 error=f"{type(exc).__name__}: {exc}"[:500],
@@ -143,23 +168,32 @@ def ask(
     query = Query(
         tenant_id=tenant_id,
         user_id=user_id,
+        conversation_id=conversation_id,
         index_version_id=index.version_id if index else None,
         question=question,
+        search_query=rewrite.question,
         answer=answer.text,
         outcome="answered" if answer.answered else "no_answer",
         citations=[asdict(citation) for citation in answer.citations],
         model=model,
         latency_ms=round((time.perf_counter() - started) * 1000),
-        tokens_in=answer.tokens_in,
-        tokens_out=answer.tokens_out,
+        tokens_in=answer.tokens_in + rewrite.tokens_in,
+        tokens_out=answer.tokens_out + rewrite.tokens_out,
     )
     session.add(query)
+    conversations.touch(session, conversation_id)
     session.flush()
     return query, answer
 
 
 def list_queries(
-    session: Session, *, tenant_id: UUID, user_id: UUID, limit: int, before: UUID | None = None
+    session: Session,
+    *,
+    tenant_id: UUID,
+    user_id: UUID,
+    limit: int,
+    before: UUID | None = None,
+    conversation_id: UUID | None = None,
 ) -> Sequence[Query]:
     """One person's own questions, newest first, without the ones that failed. `before` is
     the ID of the oldest one seen."""
@@ -169,6 +203,8 @@ def list_queries(
         .order_by(Query.created_at.desc(), Query.id.desc())
         .limit(limit)
     )
+    if conversation_id is not None:
+        statement = statement.where(Query.conversation_id == conversation_id)
     if before is not None:
         seen = select(Query.created_at, Query.id).where(
             Query.id == before, Query.tenant_id == tenant_id, Query.user_id == user_id

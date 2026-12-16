@@ -198,6 +198,7 @@ rag-lab/                 # contents go in this root directory
 | `backend/app/documents/indexes.py` | Creates each tenant's default index version |
 | `backend/app/providers/` | `llm.py` (Gemini), `vector_store.py` (pgvector), `storage.py` (disk) |
 | `backend/app/rag/prompt.py`, `service.py` | Prompt, citation parsing, `retrieve()`, `generate_answer()`, `ask()` |
+| `backend/app/rag/followup.py`, `conversations.py` | Chats, and rewriting a follow-up into a standalone question before the search. Earlier answers are only used for the rewrite, never as a source. After changing the rewrite prompt or the model, run `tests/check_followups.py` (real Gemini) |
 | `backend/app/evals/` | The harness: `config`, `dataset`, `metrics`, `judge`, `cache`, `runner`, `report`, `labels`, and the command line in `__main__.py` |
 | `rag-eval` | Runs the harness from the repo root |
 | `evals/datasets/kubernetes-v1.jsonl` | Golden questions, with evidence as exact quotes |

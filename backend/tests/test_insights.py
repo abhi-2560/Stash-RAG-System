@@ -8,15 +8,19 @@ import pytest
 from conftest import as_user
 from sqlalchemy import select
 
-from app.db.models import AuditLog, Query
+from app.db.models import AuditLog, Conversation, Query
 from app.documents.indexes import ensure_active_index
 from app.providers.llm import LLMError, LLMQuotaExhausted, LLMUnavailable
 
 
 def add(session, tenant, user, question, outcome, days_ago=0):
+    conversation = Conversation(tenant_id=tenant.id, user_id=user.id, title=question)
+    session.add(conversation)
+    session.flush()
     query = Query(
         tenant_id=tenant.id,
         user_id=user.id,
+        conversation_id=conversation.id,
         question=question,
         outcome=outcome,
         model="m",
@@ -90,6 +94,7 @@ def test_questions_come_with_who_asked_and_nothing_private(client, world, asked)
     assert set(rows[0]) == {
         "id",
         "question",
+        "searchQuery",
         "outcome",
         "createdAt",
         "bySuperAdmin",

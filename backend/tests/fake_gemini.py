@@ -98,8 +98,28 @@ def quota_error(wait: float) -> dict[str, Any]:
     }
 
 
+def rewrite(prompt: str) -> dict[str, Any]:
+    """A message starting with "And" follows on from the question before it. Anything else
+    stands on its own."""
+    message = prompt.rsplit("Latest message: ", 1)[1]
+    previous = re.findall(r"^User: (.*)$", prompt, re.MULTILINE)[-1]
+    if message.lower().startswith("and "):
+        message = f"{previous} {message[4:]}"
+    return {
+        "candidates": [
+            {
+                "content": {"parts": [{"text": json.dumps({"question": message})}]},
+                "finishReason": "STOP",
+            }
+        ],
+        "usageMetadata": {"promptTokenCount": len(prompt) // 4, "candidatesTokenCount": 10},
+    }
+
+
 def generate(body: dict[str, Any]) -> dict[str, Any]:
     prompt = body["contents"][0]["parts"][0]["text"]
+    if "question" in body["generationConfig"]["responseJsonSchema"]["properties"]:
+        return rewrite(prompt)
     question = set(words(prompt.rsplit("Question: ", 1)[1])) - STOP_WORDS
     sources = re.findall(r"\[(S\d+)\][^\n]*\n<source>\n(.*?)\n</source>", prompt, re.DOTALL)
     best = max(
