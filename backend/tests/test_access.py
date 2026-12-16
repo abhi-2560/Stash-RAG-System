@@ -93,7 +93,7 @@ def test_closed_invitations_are_not_accepted(client, session, world, change) -> 
     if change == "expired":
         invitation.expires_at = datetime.now(UTC) - timedelta(seconds=1)
     else:
-        tenants.revoke_invitation(session, tenant_id=world.a.id, invitation_id=invitation.id)
+        tenants.revoke_invitation(invitation)
     session.commit()
     assert client.get("/me", headers=as_user("new")).status_code == 403
     assert tenants.get_user_by_clerk_id(session, "user_new") is None
@@ -173,6 +173,18 @@ def test_members_read_and_ask_but_change_no_documents(client, session, world) ->
 
     # The org admin can.
     assert client.delete(doc, headers=as_user("admin_a")).status_code == 204
+
+
+def test_platform_summary(client, session, world) -> None:
+    world.b.status = "suspended"
+    session.commit()
+    assert client.get("/admin/summary", headers=as_user("owner")).json() == {
+        "activeTenants": 1,
+        "suspendedTenants": 1,
+        "people": 4,
+        "documents": 2,
+    }
+    assert audit(session) == []
 
 
 def test_every_tenant_route_rejects_other_tenants_users(client: TestClient, world) -> None:

@@ -1,9 +1,10 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { ConfirmDialog, useDialog } from "@/components/confirm-dialog";
+import { Card, Page, PageHeader, StatusBadge } from "@/components/page";
+import { OrgTabs } from "@/components/shell";
 import { ErrorText, Loading, LoadError, Message } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,34 +27,31 @@ export function OrgMembers({ slug }: { slug: string }) {
   const me = useMe();
   if (me.error && !me.data) return <LoadError error={me.error} retry={() => me.refetch()} />;
   if (!me.data) return <Loading />;
-  if (me.data.persona === "super_admin") {
-    return (
-      <main>
-        <Message
-          title="Manage people from the Admin page"
-          action={
-            <Button asChild variant="outline">
-              <Link href="/admin">Open Admin</Link>
-            </Button>
-          }
-        />
-      </main>
-    );
-  }
-  if (me.data.persona !== "org_admin" || me.data.tenant?.slug !== slug) {
+  const superAdmin = me.data.persona === "super_admin";
+  if (!superAdmin && (me.data.persona !== "org_admin" || me.data.tenant?.slug !== slug)) {
     return (
       <main>
         <Message title="Only org admins can manage people" />
       </main>
     );
   }
-  const scope: PeopleScope = { slug, by: "org_admin" };
+  const scope: PeopleScope = { slug, by: superAdmin ? "super_admin" : "org_admin" };
   return (
-    <main className="mx-auto max-w-3xl space-y-8 px-4 py-8">
-      <h1 className="text-xl font-semibold">Members</h1>
-      <Invitations scope={scope} />
-      <Members scope={scope} myId={me.data.id} />
-    </main>
+    <>
+      <OrgTabs slug={slug} />
+      <Page>
+        <PageHeader
+          title="Members"
+          description="Invite people by email, and choose what each person can do."
+        />
+        <Card>
+          <Invitations scope={scope} />
+        </Card>
+        <Card>
+          <Members scope={scope} myId={me.data.id} />
+        </Card>
+      </Page>
+    </>
   );
 }
 
@@ -80,6 +78,7 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
       await refresh();
     },
   });
+  const sent = invite.data;
 
   const revoke = useMutation({
     mutationFn: (id: string) => {
@@ -121,6 +120,13 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
         </Button>
       </form>
       {invite.error && <ErrorText error={invite.error} />}
+      {sent && (
+        <p role="status" className="text-sm">
+          {sent.emailed
+            ? `Invitation email sent to ${sent.email}.`
+            : `No email was sent to ${sent.email}: ${sent.emailProblem ?? "Clerk refused it."} If they already have an account, signing in with this email is enough to join.`}
+        </p>
+      )}
       {revoke.error && <ErrorText error={revoke.error} />}
       {invitations.error && <ErrorText error={invitations.error} />}
       {invitations.data && invitations.data.length > 0 && (
@@ -132,8 +138,9 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
               </span>
               <span className="text-muted-foreground text-sm">
                 {PERSONAS[invitation.persona]}
-                {invitation.expired && " · expired"}
+                {!invitation.expired && !invitation.emailed && " · not emailed"}
               </span>
+              <StatusBadge status={invitation.expired ? "expired" : "invited"} />
               <Button
                 variant="ghost"
                 size="sm"
@@ -148,8 +155,8 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
         </ul>
       )}
       <p className="text-muted-foreground text-sm">
-        People join when they sign up or sign in with the invited email. No email is sent yet: send
-        them the sign-up link yourself.
+        Each person gets an email with a sign-up link, valid for 7 days. They join when they sign up
+        or sign in with the invited email.
       </p>
     </section>
   );
@@ -219,13 +226,12 @@ export function Members({ scope, myId }: { scope: PeopleScope; myId?: string }) 
                       {isMe && <span className="text-muted-foreground"> (you)</span>}
                     </p>
                     <p className="text-muted-foreground text-sm">
-                      {disabled
-                        ? "Disabled"
-                        : member.lastSeenAt
-                          ? `Active ${timeAgo(member.lastSeenAt)}`
-                          : "Not seen yet"}
+                      {member.lastSeenAt
+                        ? `Last seen ${timeAgo(member.lastSeenAt)}`
+                        : "Not seen yet"}
                     </p>
                   </div>
+                  <StatusBadge status={member.status} />
                   <PersonaSelect
                     label={`Role of ${member.email}`}
                     value={member.persona}

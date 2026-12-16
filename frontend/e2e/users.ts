@@ -60,6 +60,31 @@ export async function deleteTestUsers({ olderThanMinutes }: { olderThanMinutes: 
   return ours.length;
 }
 
+/** The link Clerk would have emailed for this address's open invitation. */
+export async function invitationLink(email: string): Promise<string> {
+  const found = await clerk<{ email_address: string; url?: string }[] | { data: never[] }>(
+    "GET",
+    `/invitations?status=pending&query=${encodeURIComponent(email)}`,
+  );
+  const rows = (Array.isArray(found) ? found : found.data) as {
+    email_address: string;
+    url?: string;
+  }[];
+  const url = rows.find((row) => row.email_address === email)?.url;
+  if (!url) throw new Error(`Clerk has no invitation link for ${email}`);
+  return url;
+}
+
+/** Removes a test person who signed up during a test. */
+export async function deleteTestUserByEmail(email: string) {
+  if (!TEST_EMAIL.test(email)) throw new Error(`${email} is not a test user`);
+  const users = await clerk<ClerkUser[]>(
+    "GET",
+    `/users?email_address=${encodeURIComponent(email)}`,
+  );
+  for (const user of users) await clerk("DELETE", `/users/${user.id}`);
+}
+
 export async function deleteUser(user: TestUser) {
   if (!TEST_EMAIL.test(user.email)) throw new Error(`${user.email} is not a test user`);
   await clerk("DELETE", `/users/${user.id}`);

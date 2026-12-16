@@ -1,6 +1,7 @@
-"""Token checks, using a locally generated key in place of Clerk's."""
+"""Token checks, using a locally generated key in place of Clerk's, and Clerk's API, faked."""
 
 import base64
+import json
 import time
 from urllib.error import URLError
 
@@ -11,7 +12,14 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
 from pydantic import ValidationError
 
-from app.auth.clerk import ClerkUnavailable, ClerkUsers, InvalidToken, Profile, TokenVerifier
+from app.auth.clerk import (
+    ClerkApi,
+    ClerkRejected,
+    ClerkUnavailable,
+    InvalidToken,
+    Profile,
+    TokenVerifier,
+)
 from app.config import ClerkSettings, Settings
 
 ISSUER = "https://example.clerk.accounts.dev"
@@ -87,13 +95,13 @@ def test_unreachable_clerk_is_not_reported_as_a_bad_token() -> None:
         verifier(UnreachableJwks).verify(make_token())
 
 
-def users_api(status: int, body: dict | None = None) -> ClerkUsers:
+def users_api(status: int, body: dict | None = None) -> ClerkApi:
     def handler(request: httpx2.Request) -> httpx2.Response:
         assert str(request.url) == "https://api.clerk.com/v1/users/user_1"
         assert request.headers["authorization"] == "Bearer sk_test_x"
         return httpx2.Response(status, json=body or {})
 
-    return ClerkUsers("sk_test_x", transport=httpx2.MockTransport(handler))
+    return ClerkApi("sk_test_x", transport=httpx2.MockTransport(handler))
 
 
 def test_profile_has_the_verified_primary_email() -> None:
@@ -146,6 +154,58 @@ def test_no_profile_without_a_verified_primary_email(user: dict) -> None:
 def test_users_api_errors(status: int, error: type[Exception]) -> None:
     with pytest.raises(error):
         users_api(status).profile("user_1")
+
+
+def invitations_api(status: int, body: dict | None = None, requests: list | None = None):
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.headers["authorization"] == "Bearer sk_test_x"
+        if requests is not None:
+            requests.append(request)
+        return httpx2.Response(status, json=body or {})
+
+    return ClerkApi("sk_test_x", transport=httpx2.MockTransport(handler))
+
+
+def test_invite_asks_clerk_to_email_a_sign_up_link() -> None:
+    requests: list[httpx2.Request] = []
+    api = invitations_api(200, {"id": "inv_1", "status": "pending"}, requests)
+    invitation_id = api.invite(
+        "a@example.com", redirect_url="http://localhost:3001/sign-up", expires_in_days=7
+    )
+    assert invitation_id == "inv_1"
+    (request,) = requests
+    assert (request.method, str(request.url)) == ("POST", "https://api.clerk.com/v1/invitations")
+    assert json.loads(request.content) == {
+        "email_address": "a@example.com",
+        "redirect_url": "http://localhost:3001/sign-up",
+        "expires_in_days": 7,
+        "notify": True,
+        "ignore_existing": False,
+    }
+
+
+@pytest.mark.parametrize("status", [400, 422])
+def test_clerk_refusing_an_invitation_says_why(status: int) -> None:
+    errors = {"errors": [{"message": "taken", "long_message": "That email is taken."}]}
+    with pytest.raises(ClerkRejected, match="That email is taken."):
+        invitations_api(status, errors).invite("a@example.com", redirect_url="x", expires_in_days=7)
+    with pytest.raises(ClerkRejected, match=f"Clerk refused the request \\({status}\\)"):
+        invitations_api(status, {}).invite("a@example.com", redirect_url="x", expires_in_days=7)
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 500])
+def test_clerk_errors_that_are_not_about_the_invitation(status: int) -> None:
+    with pytest.raises(ClerkUnavailable):
+        invitations_api(status).invite("a@example.com", redirect_url="x", expires_in_days=7)
+
+
+def test_revoking_ignores_invitations_that_are_already_over() -> None:
+    requests: list[httpx2.Request] = []
+    invitations_api(200, {"id": "inv_1"}, requests).revoke_invitation("inv_1")
+    assert str(requests[0].url) == "https://api.clerk.com/v1/invitations/inv_1/revoke"
+    invitations_api(400, {"errors": [{"message": "already accepted"}]}).revoke_invitation("inv_1")
+    with pytest.raises(ClerkUnavailable):
+        invitations_api(503).revoke_invitation("inv_1")
 
 
 def settings(monkeypatch, publishable: str, secret: str = "sk_test_x") -> ClerkSettings:

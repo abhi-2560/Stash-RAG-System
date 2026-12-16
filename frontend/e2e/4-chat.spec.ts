@@ -7,7 +7,7 @@ test.use({ storageState: signedIn("owner") });
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/t/default/chat");
-  await expect(page.getByRole("heading", { level: 1 })).toBeAttached(); // history is loaded
+  await expect(page.getByRole("main")).toHaveAttribute("aria-busy", "false"); // history is loaded
 });
 
 test("an answer links to the passage it came from", async ({ page }) => {

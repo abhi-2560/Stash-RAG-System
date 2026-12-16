@@ -13,7 +13,9 @@ from pydantic import Field
 from sqlalchemy.orm import Session
 
 from app.api.schemas import ApiModel
+from app.auth.clerk import ClerkApi, ClerkRejected, ClerkUnavailable, get_clerk_api
 from app.auth.dependencies import DbSession, TenantContext, require_tenant
+from app.config import get_settings
 from app.db.models import Invitation, User
 from app.tenants import service as tenants
 
@@ -49,9 +51,16 @@ class InvitationOut(ApiModel):
     id: UUID
     email: str
     persona: OrgPersona
+    # Whether Clerk emailed a sign-up link. Without one, the person signs in to join.
+    emailed: bool
     expired: bool
     expires_at: datetime
     created_at: datetime
+
+
+class InvitationCreatedOut(InvitationOut):
+    # Why no email was sent, in Clerk's words.
+    email_problem: str | None
 
 
 # --- Shared with /admin ---
@@ -73,6 +82,7 @@ def invitation_out(invitation: Invitation, now: datetime) -> InvitationOut:
         id=invitation.id,
         email=invitation.email,
         persona=invitation.persona,
+        emailed=invitation.clerk_invitation_id is not None,
         expired=tenants.is_expired(invitation, now),
         expires_at=invitation.expires_at,
         created_at=invitation.created_at,
@@ -119,8 +129,12 @@ def list_invitations(session: Session, tenant_id: UUID) -> list[InvitationOut]:
 
 
 def invite(
-    session: Session, *, tenant_id: UUID, body: InvitationIn, actor_id: UUID
-) -> InvitationOut:
+    session: Session, clerk: ClerkApi, *, tenant_id: UUID, body: InvitationIn, actor_id: UUID
+) -> InvitationCreatedOut:
+    """Save the invitation and have Clerk email a sign-up link. If Clerk refuses, usually
+    because the person already has a Clerk account, the invitation is kept without an
+    email: signing in with that email is enough to join."""
+    old_links = tenants.expire_old_invitations(session, body.email)
     try:
         invitation = tenants.create_invitation(
             session,
@@ -133,6 +147,22 @@ def invite(
         raise HTTPException(409, "This person already has an account.") from exc
     except tenants.AlreadyInvited as exc:
         raise HTTPException(409, "This person already has an open invitation.") from exc
+
+    email_problem = None
+    try:
+        for clerk_id in old_links:
+            clerk.revoke_invitation(clerk_id)
+        invitation.clerk_invitation_id = clerk.invite(
+            invitation.email,
+            redirect_url=f"{get_settings().app_url}/sign-up",
+            expires_in_days=tenants.INVITATION_LIFETIME.days,
+        )
+    except ClerkRejected as exc:
+        email_problem = str(exc)
+    except ClerkUnavailable as exc:
+        session.rollback()
+        raise HTTPException(503, "The invitation email couldn't be sent. Try again.") from exc
+
     tenants.record_audit(
         session,
         actor_user_id=actor_id,
@@ -140,15 +170,39 @@ def invite(
         action="invitation.create",
         target_type="invitation",
         target_id=str(invitation.id),
-        details={"email": invitation.email, "persona": invitation.persona},
+        details={
+            "email": invitation.email,
+            "persona": invitation.persona,
+            "emailed": invitation.clerk_invitation_id is not None,
+        },
     )
-    session.commit()
-    return invitation_out(invitation, datetime.now(UTC))
+    try:
+        session.commit()
+    except Exception:
+        # Saving failed after Clerk sent the email: its link must not outlive this.
+        if invitation.clerk_invitation_id:
+            clerk.revoke_invitation(invitation.clerk_invitation_id)
+        raise
+    out = invitation_out(invitation, datetime.now(UTC))
+    return InvitationCreatedOut(**out.model_dump(), email_problem=email_problem)
 
 
-def revoke(session: Session, *, tenant_id: UUID, invitation_id: UUID, actor_id: UUID) -> None:
-    if not tenants.revoke_invitation(session, tenant_id=tenant_id, invitation_id=invitation_id):
+def revoke(
+    session: Session, clerk: ClerkApi, *, tenant_id: UUID, invitation_id: UUID, actor_id: UUID
+) -> None:
+    """Cancel the invitation, and the link Clerk emailed for it."""
+    invitation = tenants.get_open_invitation(
+        session, tenant_id=tenant_id, invitation_id=invitation_id
+    )
+    if invitation is None:
         raise HTTPException(404, "There is no open invitation with this ID.")
+    if invitation.clerk_invitation_id:
+        try:
+            clerk.revoke_invitation(invitation.clerk_invitation_id)
+        except ClerkUnavailable as exc:
+            session.rollback()
+            raise HTTPException(503, "The invitation couldn't be cancelled. Try again.") from exc
+    tenants.revoke_invitation(invitation)
     tenants.record_audit(
         session,
         actor_user_id=actor_id,
@@ -166,6 +220,7 @@ router = APIRouter(prefix="/tenants/{tenant_slug}", tags=["members"])
 
 CanManage = Annotated[TenantContext, Depends(require_tenant("members:manage"))]
 CanDisable = Annotated[TenantContext, Depends(require_tenant("members:disable"))]
+Clerk = Annotated[ClerkApi, Depends(get_clerk_api)]
 
 
 @router.get("/members")
@@ -219,13 +274,22 @@ def get_invitations(tenant: CanManage, session: DbSession) -> list[InvitationOut
 
 
 @router.post("/invitations", status_code=201)
-def create_invitation(body: InvitationIn, tenant: CanManage, session: DbSession) -> InvitationOut:
-    """The person joins this organization when they first sign in with this email."""
-    return invite(session, tenant_id=tenant.tenant_id, body=body, actor_id=tenant.user_id)
+def create_invitation(
+    body: InvitationIn, tenant: CanManage, session: DbSession, clerk: Clerk
+) -> InvitationCreatedOut:
+    """Clerk emails the person a sign-up link. They join this organization when they first
+    sign in with this email."""
+    return invite(session, clerk, tenant_id=tenant.tenant_id, body=body, actor_id=tenant.user_id)
 
 
 @router.delete("/invitations/{invitation_id}", status_code=204)
-def revoke_invitation(invitation_id: UUID, tenant: CanManage, session: DbSession) -> None:
+def revoke_invitation(
+    invitation_id: UUID, tenant: CanManage, session: DbSession, clerk: Clerk
+) -> None:
     revoke(
-        session, tenant_id=tenant.tenant_id, invitation_id=invitation_id, actor_id=tenant.user_id
+        session,
+        clerk,
+        tenant_id=tenant.tenant_id,
+        invitation_id=invitation_id,
+        actor_id=tenant.user_id,
     )

@@ -210,7 +210,8 @@ rag-lab/                 # contents go in this root directory
 | `backend/app/worker.py` | Procrastinate app; restarts jobs of dead workers, removes old jobs |
 | `backend/app/seed.py` | Default tenant and super admin |
 | `backend/app/openapi.py` | Prints the API description for `pnpm gen:api` |
-| `frontend/src/app/` | Routes: `/`, `/sign-in`, `/sign-up`, `/t/[slug]/chat`, `/t/[slug]/documents`, `/t/[slug]/members` (org admins), `/admin` |
+| `frontend/src/app/` | Routes: `/` (public landing page), `/sign-in`, `/sign-up` (form only with an invitation link), `/start` (sends each role to its dashboard), `/t/[slug]/home`, `/t/[slug]/chat`, `/t/[slug]/documents`, `/t/[slug]/members` (org admins and super admin), `/admin` (super admin dashboard), `/admin/organizations`, `/admin/organizations/[slug]` |
+| `frontend/src/components/shell.tsx`, `page.tsx` | The app layout (role-based sidebar, no-access screens, super admin's organization tabs) and the shared page header, card, and status badge. New pages use these |
 | `frontend/src/components/` | The pages' contents, the header, and shadcn/ui in `ui/` |
 | `frontend/src/lib/` | API client, queries, citation markers, formatting, and their tests |
 | `frontend/openapi.json`, `src/lib/api-schema.ts` | Generated. Run `pnpm gen:api` after changing the API |
@@ -266,6 +267,7 @@ The other modules in the planned layout don't exist yet. Create each one when it
 - **Auth (step 2):**
   - Tenant routes are `/tenants/{tenant_slug}/...`. `require_tenant("<permission>")` is the only way for a route to get a tenant ID.
   - Clerk tokens carry no email, so it is read from Clerk's API at first sign-in. Later email changes in Clerk are not picked up.
+  - Inviting saves the invitation, then asks Clerk (`POST /v1/invitations`, 7 days, `ignore_existing: false`) to email a sign-up link to `<first FRONTEND_ORIGINS>/sign-up`. If Clerk refuses, usually because the email already has a Clerk account, the invitation is kept without an email and the admin sees Clerk's reason: signing in is enough to join. If Clerk can't be reached, nothing is saved (503). Cancelling revokes the Clerk invitation first. Clerk Restricted mode is not yet turned on (a dashboard setting).
   - People without access get the same 403 whether or not the tenant exists.
   - A super admin is audited whenever they enter a tenant through super admin power. In a tenant where they are an ordinary member, they act as a member and are not logged.
   - `/me` returns the persona and the one tenant (`null` for the super admin). Someone without an invitation gets a 403 from every route, and the start page shows it.

@@ -84,7 +84,7 @@ test("fits on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   for (const path of ["/t/default/documents", "/t/default/chat", "/admin"]) {
     await page.goto(path);
-    await expect(page.getByRole("link", { name: "Admin" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open menu" })).toBeVisible();
     await expect(page.getByRole("main")).toBeVisible();
     await expectNoSidewaysScroll(page);
   }

@@ -75,7 +75,7 @@ function GoToStart() {
       variant="outline"
       onClick={() => {
         void queries.resetQueries({ queryKey: keys.me });
-        router.push("/");
+        router.push("/start");
       }}
     >
       Go to the start page

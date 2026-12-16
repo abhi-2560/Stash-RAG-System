@@ -12,7 +12,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field, model_validator
 
 from app.api import members
-from app.api.members import InvitationIn, InvitationOut, MemberIn, MemberOut
+from app.api.members import (
+    InvitationCreatedOut,
+    InvitationIn,
+    InvitationOut,
+    MemberIn,
+    MemberOut,
+)
 from app.api.schemas import ApiModel
 from app.auth.dependencies import DbSession, SuperAdmin, get_super_admin
 from app.db.models import Tenant
@@ -58,6 +64,22 @@ def tenant_from_path(tenant_slug: str, session: DbSession) -> Tenant:
 
 
 TenantFromPath = Annotated[Tenant, Depends(tenant_from_path)]
+
+
+# --- Dashboard ---
+
+
+class SummaryOut(ApiModel):
+    active_tenants: int
+    suspended_tenants: int
+    people: int
+    documents: int
+
+
+@router.get("/summary")
+def get_summary(session: DbSession) -> SummaryOut:
+    """Platform-wide counts for the super admin's dashboard. No tenant's content."""
+    return SummaryOut(**tenants.platform_counts(session))
 
 
 # --- Tenants ---
@@ -138,14 +160,25 @@ def list_invitations(tenant: TenantFromPath, session: DbSession) -> list[Invitat
 
 @router.post("/tenants/{tenant_slug}/invitations", status_code=201)
 def create_invitation(
-    body: InvitationIn, tenant: TenantFromPath, admin: SuperAdmin, session: DbSession
-) -> InvitationOut:
-    """The person joins this organization when they first sign in with this email."""
-    return members.invite(session, tenant_id=tenant.id, body=body, actor_id=admin.id)
+    body: InvitationIn,
+    tenant: TenantFromPath,
+    admin: SuperAdmin,
+    session: DbSession,
+    clerk: members.Clerk,
+) -> InvitationCreatedOut:
+    """Clerk emails the person a sign-up link. They join this organization when they first
+    sign in with this email."""
+    return members.invite(session, clerk, tenant_id=tenant.id, body=body, actor_id=admin.id)
 
 
 @router.delete("/tenants/{tenant_slug}/invitations/{invitation_id}", status_code=204)
 def revoke_invitation(
-    invitation_id: UUID, tenant: TenantFromPath, admin: SuperAdmin, session: DbSession
+    invitation_id: UUID,
+    tenant: TenantFromPath,
+    admin: SuperAdmin,
+    session: DbSession,
+    clerk: members.Clerk,
 ) -> None:
-    members.revoke(session, tenant_id=tenant.id, invitation_id=invitation_id, actor_id=admin.id)
+    members.revoke(
+        session, clerk, tenant_id=tenant.id, invitation_id=invitation_id, actor_id=admin.id
+    )

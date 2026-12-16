@@ -22,7 +22,8 @@ class Settings(BaseSettings):
     # Uploaded files and their extracted text.
     data_dir: Path = REPO_ROOT / "data"
     # Comma-separated addresses the frontend is served from. Browsers may call the API from
-    # these only, and Clerk tokens issued to other sites are rejected.
+    # these only, and Clerk tokens issued to other sites are rejected. Invitation emails link
+    # to the first one.
     frontend_origins: str = "http://localhost:3001"
 
     @field_validator("database_url")
@@ -36,6 +37,11 @@ class Settings(BaseSettings):
     def allowed_origins(self) -> frozenset[str]:
         origins = (origin.strip().rstrip("/") for origin in self.frontend_origins.split(","))
         return frozenset(origin for origin in origins if origin)
+
+    @property
+    def app_url(self) -> str:
+        """Where people open the app: the first of FRONTEND_ORIGINS."""
+        return self.frontend_origins.split(",")[0].strip().rstrip("/")
 
 
 def sqlalchemy_url(database_url: str) -> str:

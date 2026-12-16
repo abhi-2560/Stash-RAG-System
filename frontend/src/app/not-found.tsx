@@ -9,7 +9,7 @@ export default function NotFound() {
         title="This page doesn't exist"
         action={
           <Button asChild variant="outline">
-            <Link href="/">Go to the start page</Link>
+            <Link href="/">Go to the home page</Link>
           </Button>
         }
       />

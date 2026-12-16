@@ -13,9 +13,11 @@ docker compose up -d --build --wait      # database, migrations, API, worker, we
 docker compose exec api python -m app.seed
 ```
 
-Open http://localhost:3001 and sign in. Access is by invitation only: the super admin invites
-people by email on the Admin page, and they join that organization when they first sign in
-with that email. Roles and journeys: [docs/user-journeys.md](docs/user-journeys.md); tables:
+Open http://localhost:3001 and sign in. Access is by invitation only: the super admin (Admin
+page) or an org admin (Members page) invites people by email. Clerk emails them a sign-up
+link to the first address in `FRONTEND_ORIGINS`, and they join that organization when they
+first sign in with that email. To stop uninvited people creating Clerk accounts at all, turn
+on the Restricted sign-up mode in the Clerk dashboard. Roles and journeys: [docs/user-journeys.md](docs/user-journeys.md); tables:
 [docs/db-schema.md](docs/db-schema.md).
 
 API docs: http://localhost:8000/docs. Every endpoint except `/health` needs a Clerk session token.

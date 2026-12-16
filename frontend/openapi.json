@@ -761,7 +761,7 @@
           "members"
         ],
         "summary": "Create Invitation",
-        "description": "The person joins this organization when they first sign in with this email.",
+        "description": "Clerk emails the person a sign-up link. They join this organization when they first\nsign in with this email.",
         "operationId": "create_invitation_tenants__tenant_slug__invitations_post",
         "security": [
           {
@@ -795,7 +795,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InvitationOut"
+                  "$ref": "#/components/schemas/InvitationCreatedOut"
                 }
               }
             }
@@ -861,6 +861,33 @@
             }
           }
         }
+      }
+    },
+    "/admin/summary": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get Summary",
+        "description": "Platform-wide counts for the super admin's dashboard. No tenant's content.",
+        "operationId": "get_summary_admin_summary_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/admin/tenants": {
@@ -1169,7 +1196,7 @@
           "admin"
         ],
         "summary": "Create Invitation",
-        "description": "The person joins this organization when they first sign in with this email.",
+        "description": "Clerk emails the person a sign-up link. They join this organization when they first\nsign in with this email.",
         "operationId": "create_invitation_admin_tenants__tenant_slug__invitations_post",
         "security": [
           {
@@ -1203,7 +1230,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InvitationOut"
+                  "$ref": "#/components/schemas/InvitationCreatedOut"
                 }
               }
             }
@@ -1412,6 +1439,69 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "InvitationCreatedOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "persona": {
+            "type": "string",
+            "enum": [
+              "org_admin",
+              "org_member"
+            ],
+            "title": "Persona"
+          },
+          "emailed": {
+            "type": "boolean",
+            "title": "Emailed"
+          },
+          "expired": {
+            "type": "boolean",
+            "title": "Expired"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expiresat"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "emailProblem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emailproblem"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "persona",
+          "emailed",
+          "expired",
+          "expiresAt",
+          "createdAt",
+          "emailProblem"
+        ],
+        "title": "InvitationCreatedOut"
+      },
       "InvitationIn": {
         "properties": {
           "email": {
@@ -1456,6 +1546,10 @@
             ],
             "title": "Persona"
           },
+          "emailed": {
+            "type": "boolean",
+            "title": "Emailed"
+          },
           "expired": {
             "type": "boolean",
             "title": "Expired"
@@ -1477,6 +1571,7 @@
           "id",
           "email",
           "persona",
+          "emailed",
           "expired",
           "expiresAt",
           "createdAt"
@@ -1737,6 +1832,35 @@
           "status"
         ],
         "title": "StatusIn"
+      },
+      "SummaryOut": {
+        "properties": {
+          "activeTenants": {
+            "type": "integer",
+            "title": "Activetenants"
+          },
+          "suspendedTenants": {
+            "type": "integer",
+            "title": "Suspendedtenants"
+          },
+          "people": {
+            "type": "integer",
+            "title": "People"
+          },
+          "documents": {
+            "type": "integer",
+            "title": "Documents"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "activeTenants",
+          "suspendedTenants",
+          "people",
+          "documents"
+        ],
+        "title": "SummaryOut"
       },
       "TenantIn": {
         "properties": {

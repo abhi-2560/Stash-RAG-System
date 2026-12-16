@@ -8,6 +8,7 @@ export const keys = {
   documents: (slug: string) => ["documents", slug] as const,
   history: (slug: string) => ["history", slug] as const,
   tenants: ["admin", "tenants"] as const,
+  summary: ["admin", "summary"] as const,
   members: (slug: string) => ["members", slug] as const,
   invitations: (slug: string) => ["invitations", slug] as const,
 };
@@ -69,6 +70,15 @@ export function useTenants(enabled = true) {
     queryKey: keys.tenants,
     queryFn: () => unwrap(api.GET("/admin/tenants")),
     enabled,
+  });
+}
+
+export function useSummary() {
+  const api = useApi();
+  return useQuery({
+    queryKey: keys.summary,
+    queryFn: () => unwrap(api.GET("/admin/summary")),
+    staleTime: 0,
   });
 }
 
