@@ -1,6 +1,10 @@
 import type { Element, Root } from "hast";
 import { describe as group, expect, test } from "vitest";
 import { ApiError, describe, shouldRetry, unwrap, type Citation } from "./api";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { readLines } from "./ask";
 import { citationMarkers, plainPassage, repairTables } from "./citations";
 import { describeAudit, count, slugify, timeAgo, uploadProblem } from "./format";
@@ -166,4 +170,16 @@ test("readLines survives lines and characters cut anywhere", async () => {
     for await (const line of readLines(stream)) lines.push(line);
     expect(lines).toEqual([{ a: "caf\u00e9" }, { a: "2" }]);
   }
+});
+
+test.each([
+  ["English", "**Monday to Saturday, 9:30 am to 6:00 pm.** [S1]\n\n- Be there by 9:30 [S2]"],
+  ["Hindi", "**कंपनी के काम के दिन सोमवार से शनिवार हैं।** [S6]\n\n- सुबह 9:30 बजे तक [S2]"],
+])("the bold lead of an answer is shown bold: %s", (_, answer) => {
+  const html = renderToStaticMarkup(
+    createElement(ReactMarkdown, { remarkPlugins: [[remarkGfm, { singleTilde: false }]] }, answer),
+  );
+  expect(html).toMatch(/^<p><strong>[^*]+<\/strong> \[S\d\]<\/p>/);
+  expect(html).toContain("<li>");
+  expect(html).not.toContain("**");
 });

@@ -10,16 +10,16 @@
     "judge_version": "v1",
     "name": "baseline",
     "overlap": 200,
-    "prompt_version": "v4",
+    "prompt_version": "v5",
     "retrieval_only": false,
     "top_k": 8
   },
   "dataset_hash": "acb6a9b5455e5238",
   "metrics": {
-    "citation_accuracy": 0.9788,
-    "correctness": 0.9762,
+    "citation_accuracy": 1.0,
+    "correctness": 0.9881,
     "errors": 0,
-    "faithfulness": 0.9881,
+    "faithfulness": 1.0,
     "false_refusal": 0.0,
     "hit@5": 1.0,
     "mrr": 0.8472,
@@ -28,10 +28,10 @@
     "recall_all": 0.9762,
     "refusal": 1.0,
     "relevance": 1.0,
-    "seconds_p50": 3.09,
-    "seconds_p95": 8.94,
-    "tokens_in": 2973.46,
-    "tokens_out": 58.88
+    "seconds_p50": 1.37,
+    "seconds_p95": 8.5,
+    "tokens_in": 3098.84,
+    "tokens_out": 74.0
   },
-  "run": "baseline (86aa2beb)"
+  "run": "baseline (01a285d9)"
 }
