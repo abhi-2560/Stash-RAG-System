@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_gemini_settings
 from app.db.models import Chunk, EvalQuestion, EvalResult, EvalRun
-from app.db.session import get_engine
+from app.db.session import get_owner_engine
 from app.evals import labels, report, runner
 from app.evals.cache import CachedLLM, OfflineLLM, export_embeddings, import_embeddings
 from app.evals.config import EVALS_DIR, ExperimentConfig, load_config
@@ -82,9 +82,9 @@ def view(session: Session, run: EvalRun) -> report.RunView:
 
 def finish(run_id: UUID, workers: int) -> None:
     short = str(run_id)[:8]
-    if not runner.finish_run(get_engine(), get_llm(), run_id, progress, workers=workers):
+    if not runner.finish_run(get_owner_engine(), get_llm(), run_id, progress, workers=workers):
         raise fail(f"Progress is saved. Continue with: ./rag-eval resume {short}", PAUSED)
-    with Session(get_engine()) as session:
+    with Session(get_owner_engine()) as session:
         result = view(session, session.get_one(EvalRun, run_id))
         typer.echo(f"\n{report.summary_table([result])}\n\nFell short:\n{report.problems(result)}")
         typer.echo(f"\nRun {short} completed.")
@@ -106,7 +106,7 @@ def run(
 ) -> None:
     """Run an experiment described by a YAML file."""
     settings = load_config(config)
-    with Session(get_engine()) as session:
+    with Session(get_owner_engine()) as session:
         dataset = load_dataset(session, settings.dataset, replace=replace)
         cached = CachedLLM(session, dataset.tenant_id, get_llm())
         index = runner.prepare_index(session, cached, settings, dataset, progress)
@@ -118,7 +118,7 @@ def run(
 @app.command()
 def resume(run: RunArg, workers: Workers = 4) -> None:
     """Continue a run that was paused or interrupted."""
-    with Session(get_engine()) as session:
+    with Session(get_owner_engine()) as session:
         run_id = find_run(session, run).id
     finish(run_id, workers)
 
@@ -126,7 +126,7 @@ def resume(run: RunArg, workers: Workers = 4) -> None:
 @app.command("list")
 def list_runs() -> None:
     """Show recent runs."""
-    with Session(get_engine()) as session:
+    with Session(get_owner_engine()) as session:
         for run in session.scalars(select(EvalRun).order_by(EvalRun.created_at.desc()).limit(30)):
             metrics = run.summary_metrics or {}
             scores = "  ".join(
@@ -143,7 +143,7 @@ def list_runs() -> None:
 @app.command()
 def show(run: RunArg) -> None:
     """Show one run's scores and the questions that fell short."""
-    with Session(get_engine()) as session:
+    with Session(get_owner_engine()) as session:
         result = view(session, find_run(session, run))
     typer.echo(f"{report.summary_table([result])}\n\nFell short:\n{report.problems(result)}")
 
@@ -155,7 +155,7 @@ def compare(
     output: Annotated[Path | None, typer.Option(help="Write the report to a file")] = None,
 ) -> None:
     """Compare two runs, question by question."""
-    with Session(get_engine()) as session:
+    with Session(get_owner_engine()) as session:
         text = report.compare(
             view(session, find_run(session, before)), view(session, find_run(session, after))
         )
@@ -172,7 +172,7 @@ def baseline_path(dataset: str) -> Path:
 @app.command()
 def set_baseline(run: RunArg) -> None:
     """Make a full run the standard that later changes are held to. Commit the file."""
-    with Session(get_engine()) as session:
+    with Session(get_owner_engine()) as session:
         result = view(session, find_run(session, run))
     if result.config["retrieval_only"] or result.metrics.get("errors"):
         raise fail("the baseline must be a full run without errors")
@@ -191,7 +191,7 @@ def set_baseline(run: RunArg) -> None:
 @app.command()
 def gate(run: RunArg) -> None:
     """Fail if a run is clearly worse than the baseline. Used by CI."""
-    with Session(get_engine()) as session:
+    with Session(get_owner_engine()) as session:
         result = view(session, find_run(session, run))
     path = baseline_path(result.config["dataset"])
     if not path.exists():
@@ -212,7 +212,7 @@ def cache_path(dataset: str) -> Path:
 def cache_export(config: Path = EVALS_DIR / "configs" / "baseline.yaml") -> None:
     """Save the embeddings a config needs, so CI can run without an API key. Commit the file."""
     settings = load_config(config)
-    with Session(get_engine()) as session:
+    with Session(get_owner_engine()) as session:
         dataset = load_dataset(session, settings.dataset)
         cached = CachedLLM(session, dataset.tenant_id, get_llm())
         # Walk through everything a retrieval-only run embeds, to collect the cache keys.
@@ -231,7 +231,7 @@ def cache_export(config: Path = EVALS_DIR / "configs" / "baseline.yaml") -> None
 @app.command()
 def cache_import(dataset: str = ExperimentConfig.model_fields["dataset"].default) -> None:
     """Load the saved embeddings into the database."""
-    with Session(get_engine()) as session:
+    with Session(get_owner_engine()) as session:
         loaded = load_dataset(session, dataset)
         count = import_embeddings(session, loaded.tenant_id, cache_path(dataset))
     typer.echo(f"loaded {count} embeddings")
@@ -245,7 +245,7 @@ def judge_check(
     """Grade answers whose correct grade is known, to see whether the judge can be trusted."""
     lines = cases.read_text(encoding="utf-8").splitlines()
     parsed = [labels.JudgeCase.model_validate_json(line) for line in lines if line.strip()]
-    with Session(get_engine()) as session:
+    with Session(get_owner_engine()) as session:
         dataset = load_dataset(session, ExperimentConfig.model_fields["dataset"].default)
         result = labels.check_cases(CachedLLM(session, dataset.tenant_id, get_llm()), model, parsed)
     typer.echo(f"{model}\n{result.report()}")
@@ -254,7 +254,7 @@ def judge_check(
 @app.command()
 def labels_export(run: RunArg, path: Path) -> None:
     """Write a CSV with a run's answers for a person to grade."""
-    with Session(get_engine()) as session:
+    with Session(get_owner_engine()) as session:
         row = find_run(session, run)
         result = view(session, row)
         add_sources(session, row, result)
@@ -288,7 +288,7 @@ def add_sources(session: Session, run: EvalRun, result: report.RunView) -> None:
 @app.command()
 def labels_score(run: RunArg, path: Path) -> None:
     """Compare a graded CSV with the judge. Aim for at least 85% agreement."""
-    with Session(get_engine()) as session:
+    with Session(get_owner_engine()) as session:
         result = view(session, find_run(session, run))
     typer.echo(labels.score_labels(result, path).report())
 

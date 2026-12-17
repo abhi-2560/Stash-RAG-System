@@ -48,7 +48,8 @@ def run_job(session: Session, storage: LocalStorage, llm: FakeLLM, monkeypatch):
         def __enter__(self) -> Session:
             return session
 
-        def __exit__(self, *_) -> None: ...
+        def __exit__(self, *_) -> None:
+            session.info.pop("tenant_id", None)  # a real job's session ends here
 
     monkeypatch.setattr(tasks, "Session", SameSession)
     monkeypatch.setattr(tasks, "get_storage", lambda: storage)

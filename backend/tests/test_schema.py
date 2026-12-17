@@ -194,7 +194,7 @@ def test_user_rows_are_checked(session: Session) -> None:
     assert_rejected(session, bad_id, "users_clerk_user_id_check")
 
 
-def test_one_pending_invitation_per_email(session: Session) -> None:
+def test_one_pending_invitation_per_email_and_tenant(session: Session) -> None:
     a, b = make_tenant(session, "a"), make_tenant(session, "b")
     inviter = add(session, make_user(session, a))
 
@@ -210,7 +210,8 @@ def test_one_pending_invitation_per_email(session: Session) -> None:
 
     add(session, invitation(a, "revoked"))
     add(session, invitation(a))
-    assert_rejected(session, invitation(b), "invitations_pending_email_key")
+    add(session, invitation(b))
+    assert_rejected(session, invitation(a), "invitations_pending_tenant_id_email_key")
 
 
 def test_tenants_have_no_deleted_status(session: Session) -> None:

@@ -26,6 +26,7 @@ from app.auth.clerk import (
 from app.auth.permissions import PERSONA_PERMISSIONS, SUPER_ADMIN_PERMISSIONS, Permission
 from app.db.models import User
 from app.db.session import get_session
+from app.db.tenancy import scope_to_tenant
 from app.tenants import service as tenants
 
 DbSession = Annotated[Session, Depends(get_session)]
@@ -114,6 +115,7 @@ def require_tenant(permission: Permission) -> Callable[..., TenantContext]:
             if permission not in PERSONA_PERMISSIONS[user.persona]:
                 # Safe to say: they already know the organization exists.
                 raise HTTPException(403, ONLY_ORG_ADMINS)
+            scope_to_tenant(session, tenant.id)
             return TenantContext(tenant_id=tenant.id, user_id=user.id)
 
         if user.persona == "super_admin" and permission in SUPER_ADMIN_PERMISSIONS:
@@ -130,6 +132,7 @@ def require_tenant(permission: Permission) -> Callable[..., TenantContext]:
                 details={"permission": permission},
             )
             session.commit()
+            scope_to_tenant(session, tenant.id)
             return TenantContext(tenant_id=tenant.id, user_id=user.id)
 
         # Same answer whether or not the tenant exists, so slugs can't be guessed.

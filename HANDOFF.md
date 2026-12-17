@@ -109,6 +109,8 @@ Facts read from vendor pages on 2026-12-13:
 - `super_admin` must choose a tenant explicitly and goes through the same tenant-scoped queries. Never skip the tenant filter. Cross-tenant pages live under `/admin/*`.
 - Record super admin actions inside a tenant in `audit_log`.
 - Invite only. The first sign-in creates the `users` row from an open invitation for the person's verified Clerk email. Without one, they get a 403 and no row. Tenants and users are never deleted: tenants are suspended, users disabled.
+- **Row-level security.** The API and worker connect with `DATABASE_URL` and immediately `SET ROLE raglab_app` (`app/db/session.py`). They see tenant content only after `scope_to_tenant()`, which `require_tenant()` and the ingestion job call. Seed, migrations and evals run as the owner and bypass it. A new table with tenant content needs a grant and a policy (see migration `0006`; `tests/test_rls.py` fails otherwise). API tests in pytest run as the restricted role too.
+- **Invitations must not reveal who is on the platform.** Anything an org admin can observe (status code, message, list, whether Clerk is called) is the same for an unknown email and for one known to another tenant. `tests/test_invitation_privacy.py`.
 - Routes check permissions, not personas (`backend/app/auth/permissions.py`):
 
 ```python

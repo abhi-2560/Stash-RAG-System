@@ -13,7 +13,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.db.models import AuditLog, Document, Invitation, Tenant, User
+from app.db.models import AuditLog, Invitation, Tenant, User
 
 OrgPersona = Literal["org_admin", "org_member"]
 TenantStatus = Literal["active", "suspended"]
@@ -23,7 +23,12 @@ INVITATION_LIFETIME = timedelta(days=7)
 
 
 class AlreadyHasAccount(Exception):
-    """Someone with this email already belongs to a tenant, or is the super admin."""
+    """Someone with this email already belongs to a tenant, or is the super admin. Only for
+    the super admin to see."""
+
+
+class AlreadyMember(Exception):
+    """Someone with this email already belongs to the inviting tenant."""
 
 
 class AlreadyInvited(Exception):
@@ -57,12 +62,18 @@ def accept_invitation(
     name: str | None = None,
     avatar_url: str | None = None,
 ) -> User | None:
-    """Create the user from their open invitation, or return None if they have none.
-
-    The invitation row is locked, so two first requests at once create one user: the second
-    waits, finds the invitation accepted, and returns the user the first one created.
+    """Create the user from their open invitation, or return None if they have none. If
+    several organizations invited them, the one whose invitation was emailed wins, then the
+    oldest.
     """
     email = email.lower()
+    # One at a time per email: otherwise two first requests at once could each take a
+    # different organization's invitation.
+    session.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"invitee:{email}"))))
+    if existing := get_user_by_clerk_id(session, clerk_user_id):
+        return existing
+    if session.scalar(select(User.id).where(User.email == email)) is not None:
+        return None
     invitation = session.scalar(
         select(Invitation)
         .where(
@@ -70,10 +81,12 @@ def accept_invitation(
             Invitation.status == "pending",
             Invitation.expires_at > func.now(),
         )
+        .order_by(Invitation.clerk_invitation_id.is_(None), Invitation.created_at, Invitation.id)
+        .limit(1)
         .with_for_update()
     )
     if invitation is None:
-        return get_user_by_clerk_id(session, clerk_user_id)
+        return None
 
     session.execute(
         insert(User)
@@ -174,7 +187,8 @@ def platform_counts(session: Session) -> dict[str, int]:
         "active_tenants": count(Tenant, Tenant.status == "active"),
         "suspended_tenants": count(Tenant, Tenant.status == "suspended"),
         "people": count(User, User.persona != "super_admin"),
-        "documents": count(Document),
+        # A function, because row-level security hides other tenants' documents from the app.
+        "documents": session.scalar(select(func.platform_document_count())) or 0,
     }
 
 
@@ -216,13 +230,33 @@ def is_expired(invitation: Invitation, now: datetime) -> bool:
 
 
 def create_invitation(
-    session: Session, *, tenant_id: UUID, email: str, persona: OrgPersona, invited_by: UUID
+    session: Session,
+    *,
+    tenant_id: UUID,
+    email: str,
+    persona: OrgPersona,
+    invited_by: UUID,
+    reveal: bool = False,
 ) -> Invitation:
+    """Whether the email is known outside this tenant decides nothing here, unless `reveal`
+    is set: that is for the super admin, who may be told. An invitation for someone who
+    already has an account is saved like any other, and can never be accepted."""
     email = email.lower()
-    if session.scalar(select(User.id).where(User.email == email)) is not None:
-        raise AlreadyHasAccount
+    member_of = session.execute(select(User.tenant_id).where(User.email == email)).first()
+    if reveal:
+        if member_of is not None:
+            raise AlreadyHasAccount
+        open_anywhere = select(Invitation.id).where(
+            Invitation.email == email,
+            Invitation.status == "pending",
+            Invitation.expires_at > func.now(),
+        )
+        if session.scalar(open_anywhere.limit(1)) is not None:
+            raise AlreadyInvited
+    elif member_of is not None and member_of.tenant_id == tenant_id:
+        raise AlreadyMember
     # An expired invitation no longer counts. Marking it frees the email for a new one.
-    expire_old_invitations(session, email)
+    expire_old_invitations(session, tenant_id=tenant_id, email=email)
     invitation_id = session.scalar(
         insert(Invitation)
         .values(
@@ -233,7 +267,7 @@ def create_invitation(
             expires_at=func.now() + INVITATION_LIFETIME,
         )
         .on_conflict_do_nothing(
-            index_elements=["email"], index_where=Invitation.status == "pending"
+            index_elements=["tenant_id", "email"], index_where=Invitation.status == "pending"
         )
         .returning(Invitation.id)
     )
@@ -261,12 +295,14 @@ def revoke_invitation(invitation: Invitation) -> None:
     invitation.status, invitation.revoked_at = "revoked", func.now()
 
 
-def expire_old_invitations(session: Session, email: str) -> list[str]:
-    """Mark this email's expired invitations so. Returns the Clerk invitation IDs among
-    them, whose emailed links should stop working too."""
+def expire_old_invitations(session: Session, *, tenant_id: UUID, email: str) -> list[str]:
+    """Mark this tenant's expired invitations for the email so. Returns the Clerk invitation
+    IDs among them, whose emailed links should stop working too. Other tenants' invitations
+    are not touched: they would see theirs disappear."""
     expired = session.execute(
         update(Invitation)
         .where(
+            Invitation.tenant_id == tenant_id,
             Invitation.email == email.lower(),
             Invitation.status == "pending",
             Invitation.expires_at <= func.now(),

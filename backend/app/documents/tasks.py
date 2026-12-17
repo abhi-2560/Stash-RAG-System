@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_gemini_settings
 from app.db.session import get_engine
+from app.db.tenancy import scope_to_tenant
 from app.documents.ingestion import ingest, mark_failed
 from app.documents.parsing import UnreadableDocument
 from app.providers.llm import GeminiClient, LLMClient, LLMQuotaExhausted, LLMUnavailable
@@ -41,6 +42,7 @@ def get_patient_llm() -> LLMClient:
 def ingest_document(context: JobContext, *, tenant_id: str, document_id: str) -> None:
     ids = {"tenant_id": UUID(tenant_id), "document_id": UUID(document_id)}
     with Session(get_engine()) as session:
+        scope_to_tenant(session, ids["tenant_id"])
         if context.job.attempts > RETRIES:
             # Only restarts after a dead worker get this far. The file probably kills it,
             # for example by using too much memory.

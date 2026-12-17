@@ -14,7 +14,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.db.models import Tenant, User
-from app.db.session import get_engine
+from app.db.session import get_owner_engine
 
 
 def seed_tenant(session: Session, *, slug: str, name: str) -> None:
@@ -59,7 +59,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         parser.error("--clerk-user-id must start with user_")
 
     try:
-        with Session(get_engine()) as session, session.begin():
+        with Session(get_owner_engine()) as session, session.begin():
             seed_tenant(session, slug=args.tenant_slug, name=args.tenant_name)
             if args.clerk_user_id:
                 seed_super_admin(session, clerk_user_id=args.clerk_user_id, email=args.email)

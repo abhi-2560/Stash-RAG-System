@@ -214,25 +214,24 @@ def test_inviting_has_clerk_email_a_sign_up_link(client, session, world, clerk) 
     response = post_invitation(client)
     assert response.status_code == 201
     body = response.json()
-    assert (body["emailed"], body["emailProblem"]) == (True, None)
+    assert "emailed" not in body and "emailProblem" not in body
     (sent,) = clerk.invited
     assert (sent["email"], sent["days"]) == ("new@example.com", 7)
     assert sent["redirect_url"].endswith("/sign-up")
     session.rollback()
     invitation = session.get(Invitation, UUID(body["id"]))
     assert invitation.clerk_invitation_id == "inv_1"
-    listed = client.get("/tenants/a/invitations", headers=as_user("admin_a")).json()
-    assert [i["emailed"] for i in listed] == [True]
 
 
 def test_when_clerk_refuses_the_invitation_is_kept_without_email(
     client, session, world, clerk
 ) -> None:
     clerk.refuses.add("known@example.com")
-    response = post_invitation(client, "known@example.com")
+    body = {"email": "known@example.com", "persona": "org_member"}
+    response = client.post("/admin/tenants/a/invitations", json=body, headers=as_user("owner"))
     assert response.status_code == 201
-    body = response.json()
-    assert (body["emailed"], body["emailProblem"]) == (False, "That email address is taken.")
+    created = response.json()
+    assert (created["emailed"], created["emailProblem"]) == (False, "That email address is taken.")
     session.rollback()
     (details,) = session.scalars(
         select(AuditLog.details).where(AuditLog.action == "invitation.create")
@@ -275,7 +274,7 @@ def test_inviting_again_after_expiry_cancels_the_old_link(client, session, world
     session.get(Invitation, UUID(first)).expires_at = datetime.now(UTC) - timedelta(seconds=1)
     session.commit()
 
-    assert post_invitation(client).json()["emailed"] is True
+    assert post_invitation(client).status_code == 201
     assert clerk.revoked == ["inv_1"]
     assert [i["email"] for i in clerk.invited] == ["new@example.com"] * 2
 
