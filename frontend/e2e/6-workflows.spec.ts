@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { ask, callApi, dialog, documentsLoaded, row } from "./app";
+import { ask, callApi, dialog, documentsLoaded, row, streamed } from "./app";
 import { API_URL } from "./environment";
 import { signedIn, testUser } from "./users";
 
@@ -48,7 +48,14 @@ test("creating an organization, and inviting someone who never comes", async ({ 
   // Clerk never delivers mail to +clerk_test addresses, but does create the invitation.
   await expect(page.getByText(`Invitation email sent to ${email}.`)).toBeVisible();
   await expect(invitations.getByRole("listitem")).toContainText(email);
-  await page.getByRole("button", { name: `Cancel the invitation for ${email}` }).click();
+  const cancel = page.getByRole("button", { name: `Cancel the invitation for ${email}` });
+  await cancel.click();
+  await dialog(page).getByRole("button", { name: "Keep invitation" }).click();
+  await expect(dialog(page)).toBeHidden();
+  await expect(invitations.getByRole("listitem")).toContainText(email);
+  await cancel.click();
+  await dialog(page).getByRole("button", { name: "Cancel invitation" }).click();
+  await expect(dialog(page)).toBeHidden();
   await expect(invitations.getByRole("listitem")).toHaveCount(0);
 
   await page.getByLabel("Email to invite").fill(testUser("member").email);
@@ -107,7 +114,7 @@ test("a question can be stopped and asked again", async ({ page }) => {
   await expect(page.getByRole("article").first()).toBeVisible();
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/query", async (route) => {
+  await page.route("**/query/stream", async (route) => {
     await held;
     await route.continue().catch(() => {}); // it was stopped
   });
@@ -123,7 +130,7 @@ test("a question can be stopped and asked again", async ({ page }) => {
 });
 
 test("a session that ended offers to sign in", async ({ page }) => {
-  await page.route("**/query", (route) =>
+  await page.route("**/query/stream", (route) =>
     route.request().method() !== "POST"
       ? route.fallback()
       : route.fulfill({ status: 401, headers, json: { detail: "not signed in" } }),
@@ -139,12 +146,11 @@ test("a session that ended offers to sign in", async ({ page }) => {
 test("tables and formatting are shown as such, safely", async ({ page }) => {
   const table = "| Region | Kept |\n|---|---|\n| EMEA | **35 days** |";
   await page.route("**/queries?*", (route) => route.fulfill({ headers, json: [] }));
-  await page.route("**/query", (route) =>
+  await page.route("**/query/stream", (route) =>
     route.request().method() !== "POST"
       ? route.fallback()
-      : route.fulfill({
-          headers,
-          json: {
+      : route.fulfill(
+          streamed({
             id: crypto.randomUUID(),
             answered: true,
             latencyMs: 1,
@@ -158,8 +164,8 @@ test("tables and formatting are shown as such, safely", async ({ page }) => {
                 snippet: `| APAC | 30 days |\n| AMER | 20 days |\n\nSee [this](https://evil.example) ![x](https://evil.example/x.png) <img src="https://evil.example/y.png">`,
               },
             ],
-          },
-        }),
+          }),
+        ),
   );
   await page.goto(`/t/${SLUG}/chat`);
   const answer = await ask(page, "How long per region?");

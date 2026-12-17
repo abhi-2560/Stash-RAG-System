@@ -4,7 +4,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -67,6 +67,14 @@ class LLMClient(Protocol):
     ) -> Generation: ...
 
 
+class StreamingLLM(LLMClient, Protocol):
+    def stream_json(
+        self, model: str, *, system: str, prompt: str, schema: dict[str, Any]
+    ) -> Generator[str, None, Generation]:
+        """Like generate_json, but yields the raw JSON received so far each time it grows."""
+        ...
+
+
 class GeminiClient:
     """retries and max_wait set how patient to be: a person waiting for an answer needs a
     quick failure, while a background job can sit out a per-minute rate limit."""
@@ -122,44 +130,61 @@ class GeminiClient:
     def generate_json(
         self, model: str, *, system: str, prompt: str, schema: dict[str, Any]
     ) -> Generation:
-        body = self._post(
-            f"/models/{model}:generateContent",
-            {
-                "systemInstruction": {"parts": [{"text": system}]},
-                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": {
-                    "responseMimeType": "application/json",
-                    "responseJsonSchema": schema,
-                },
-            },
-        )
-        candidate = next(iter(body.get("candidates", [])), {})
-        reason = candidate.get("finishReason")
-        if reason != "STOP":
-            raise LLMError(f"{model} gave no complete answer: {reason or 'prompt blocked'}")
-        parts = candidate.get("content", {}).get("parts", [])
-        text = "".join(part.get("text", "") for part in parts if not part.get("thought"))
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise LLMError(f"{model} returned invalid JSON") from exc
-        if not isinstance(data, dict):
-            raise LLMError(f"{model} returned JSON that is not an object")
-        usage = body.get("usageMetadata", {})
-        return Generation(
-            data=data,
-            tokens_in=usage.get("promptTokenCount", 0),
-            # Thinking is billed as output.
-            tokens_out=usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0),
-            seconds=body["_seconds"],
-        )
+        payload = _generation_request(system, prompt, schema)
+        body = self._post(f"/models/{model}:generateContent", payload)
+        text, reason = _read_candidate(body)
+        return _generation(model, text, reason, body.get("usageMetadata", {}), body["_seconds"])
+
+    def stream_json(
+        self, model: str, *, system: str, prompt: str, schema: dict[str, Any]
+    ) -> Generator[str, None, Generation]:
+        path = f"/models/{model}:streamGenerateContent?alt=sse"
+        payload = _generation_request(system, prompt, schema)
+        attempt = 0
+        while True:
+            started = time.perf_counter()
+            text, reason, usage, blocked = "", None, {}, False
+            suggested_wait = None
+            try:
+                with self._client.stream("POST", path, json=payload) as response:
+                    if response.status_code == 200:
+                        for line in response.iter_lines():
+                            if not line.startswith("data:"):
+                                continue
+                            body = json.loads(line.removeprefix("data:"))
+                            if "error" in body:  # happens halfway, after a 200
+                                code = body["error"].get("code", 503)
+                                failed = httpx2.Response(code, json=body)
+                                error, suggested_wait = _read_error(failed)
+                                break
+                            blocked = blocked or "blockReason" in body.get("promptFeedback", {})
+                            more, reason_now = _read_candidate(body)
+                            reason = reason_now or reason
+                            usage = body.get("usageMetadata") or usage
+                            if more:
+                                text += more
+                                yield text
+                        else:
+                            if reason or blocked:
+                                seconds = time.perf_counter() - started
+                                return _generation(model, text, reason, usage, seconds)
+                            error = LLMUnavailable(f"{model} stopped in the middle of a reply")
+                    else:
+                        response.read()
+                        error, suggested_wait = _read_error(response)
+            except httpx2.TransportError as exc:
+                error = LLMUnavailable(f"cannot reach Gemini: {type(exc).__name__}")
+            except json.JSONDecodeError as exc:
+                raise LLMError(f"{model} sent an unreadable stream") from exc
+            if text:
+                raise error  # part of it has been used already, so it can't start over
+            self._wait_to_retry(error, attempt, suggested_wait)
+            attempt += 1
 
     def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         attempt = 0
         while True:
-            # Google may suggest a wait of milliseconds that doesn't help. Growing the wait
-            # keeps such answers from using up all retries before the minute is over.
-            wait = min(2.0**attempt, 30)
+            suggested_wait = None
             try:
                 response = self._client.post(path, json=payload)
             except httpx2.TransportError as exc:
@@ -170,15 +195,58 @@ class GeminiClient:
                     body["_seconds"] = response.elapsed.total_seconds()
                     return body
                 error, suggested_wait = _read_error(response)
-                wait = max(wait, suggested_wait or 0)
-            can_retry = isinstance(error, LLMUnavailable) and not isinstance(
-                error, LLMQuotaExhausted
-            )
-            if not can_retry or attempt >= self._retries or wait > self._max_wait:
-                raise error
-            logger.warning("%s; retrying in %.0fs", error, wait)
-            self._sleep(wait)
+            self._wait_to_retry(error, attempt, suggested_wait)
             attempt += 1
+
+    def _wait_to_retry(self, error: LLMError, attempt: int, suggested_wait: float | None) -> None:
+        """Wait, or raise the error if trying again is pointless or would take too long."""
+        # Google may suggest a wait of milliseconds that doesn't help. Growing the wait keeps
+        # such answers from using up all retries before the minute is over.
+        wait = max(min(2.0**attempt, 30), suggested_wait or 0)
+        can_retry = isinstance(error, LLMUnavailable) and not isinstance(error, LLMQuotaExhausted)
+        if not can_retry or attempt >= self._retries or wait > self._max_wait:
+            raise error
+        logger.warning("%s; retrying in %.0fs", error, wait)
+        self._sleep(wait)
+
+
+def _generation_request(system: str, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseJsonSchema": schema,
+        },
+    }
+
+
+def _read_candidate(body: dict[str, Any]) -> tuple[str, str | None]:
+    """The text, without the model's thinking, and why it ended, if it has."""
+    candidate = next(iter(body.get("candidates", [])), {})
+    parts = candidate.get("content", {}).get("parts", [])
+    text = "".join(part.get("text", "") for part in parts if not part.get("thought"))
+    return text, candidate.get("finishReason")
+
+
+def _generation(
+    model: str, text: str, reason: str | None, usage: dict[str, Any], seconds: float
+) -> Generation:
+    if reason != "STOP":
+        raise LLMError(f"{model} gave no complete answer: {reason or 'prompt blocked'}")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise LLMError(f"{model} returned invalid JSON") from exc
+    if not isinstance(data, dict):
+        raise LLMError(f"{model} returned JSON that is not an object")
+    return Generation(
+        data=data,
+        tokens_in=usage.get("promptTokenCount", 0),
+        # Thinking is billed as output.
+        tokens_out=usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0),
+        seconds=seconds,
+    )
 
 
 def _read_error(response: httpx2.Response) -> tuple[LLMError, float | None]:

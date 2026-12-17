@@ -18,6 +18,7 @@ from sqlalchemy import (
     Index,
     MetaData,
     Numeric,
+    SmallInteger,
     Text,
     UniqueConstraint,
     func,
@@ -384,6 +385,27 @@ class Query(Base):
     tokens_out: Mapped[int | None]
     cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 6))
     created_at: Mapped[datetime] = created_now()
+
+
+class QueryFeedback(Base):
+    """One rating per answer, by the person who asked."""
+
+    __tablename__ = "query_feedback"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "query_id"], ["queries.tenant_id", "queries.id"], ondelete="CASCADE"
+        ),
+        CheckConstraint("rating IN (-1, 1)", name="query_feedback_rating_check"),
+        CheckConstraint("length(comment) BETWEEN 1 AND 1000", name="query_feedback_comment_check"),
+    )
+
+    tenant_id: Mapped[UUID] = mapped_column(primary_key=True)
+    query_id: Mapped[UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    rating: Mapped[int] = mapped_column(SmallInteger)
+    comment: Mapped[str | None]
+    created_at: Mapped[datetime] = created_now()
+    updated_at: Mapped[datetime] = updated_now()
 
 
 # --- Evals ---

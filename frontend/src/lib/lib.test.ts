@@ -1,6 +1,7 @@
 import type { Element, Root } from "hast";
 import { describe as group, expect, test } from "vitest";
 import { ApiError, describe, shouldRetry, unwrap, type Citation } from "./api";
+import { readLines } from "./ask";
 import { citationMarkers, plainPassage, repairTables } from "./citations";
 import { describeAudit, count, slugify, timeAgo, uploadProblem } from "./format";
 
@@ -150,4 +151,19 @@ group("describeAudit", () => {
   ])("%s", (action, target, details, sentence) => {
     expect(describeAudit({ action, target, details })).toBe(sentence);
   });
+});
+
+test("readLines survives lines and characters cut anywhere", async () => {
+  const bytes = new TextEncoder().encode('{"a":"caf\u00e9"}\n\n{"a":"2"}\n{"unfinished');
+  for (const size of [1, 2, 7, 1000]) {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < bytes.length; i += size) controller.enqueue(bytes.slice(i, i + size));
+        controller.close();
+      },
+    });
+    const lines = [];
+    for await (const line of readLines(stream)) lines.push(line);
+    expect(lines).toEqual([{ a: "caf\u00e9" }, { a: "2" }]);
+  }
 });

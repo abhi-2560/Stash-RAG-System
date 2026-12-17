@@ -204,6 +204,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tenants/{tenant_slug}/query/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask Streaming
+         * @description Like /query, but sends the answer while it is written: one JSON object per line, with
+         *     the type "search" (what is searched for), "text" (the next piece of the answer, and the
+         *     citations it introduces), and at the end "done" (the same as /query returns, and what
+         *     counts) or "error". Disconnecting stops it, and nothing is saved.
+         */
+        post: operations["ask_streaming_tenants__tenant_slug__query_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_slug}/queries/{query_id}/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Rate Answer
+         * @description Say whether an answer to your own question helped. Replaces what you said before.
+         */
+        put: operations["rate_answer_tenants__tenant_slug__queries__query_id__feedback_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tenants/{tenant_slug}/members": {
         parameters: {
             query?: never;
@@ -511,7 +554,8 @@ export interface components {
     schemas: {
         /**
          * AskedQuestionOut
-         * @description A question and who asked it. Not the answer, and not why it failed.
+         * @description A question and who asked it, but not why it failed. The answer is included only if
+         *     the person marked it as not helpful, which tells them that their admins will see it.
          */
         AskedQuestionOut: {
             /**
@@ -539,6 +583,12 @@ export interface components {
             askerName: string | null;
             /** Askeremail */
             askerEmail: string | null;
+            /** Rating */
+            rating: (-1 | 1) | null;
+            /** Comment */
+            comment: string | null;
+            /** Answer */
+            answer: string | null;
         };
         /** AuditEntryOut */
         AuditEntryOut: {
@@ -636,6 +686,13 @@ export interface components {
              * Format: date-time
              */
             createdAt: string;
+        };
+        /** FeedbackIn */
+        FeedbackIn: {
+            /** Rating */
+            rating: (-1 | 1) | null;
+            /** Comment */
+            comment?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -784,6 +841,8 @@ export interface components {
             citations: components["schemas"]["CitationOut"][];
             /** Latencyms */
             latencyMs: number;
+            /** Rating */
+            rating: (-1 | 1) | null;
             /** Question */
             question: string;
             /**
@@ -821,6 +880,8 @@ export interface components {
             citations: components["schemas"]["CitationOut"][];
             /** Latencyms */
             latencyMs: number;
+            /** Rating */
+            rating: (-1 | 1) | null;
         };
         /** StatusIn */
         StatusIn: {
@@ -914,6 +975,8 @@ export interface components {
             noAnswer: number;
             /** Error */
             error: number;
+            /** Nothelpful */
+            notHelpful: number;
         };
     };
     responses: never;
@@ -1298,6 +1361,75 @@ export interface operations {
             };
         };
     };
+    ask_streaming_tenants__tenant_slug__query_stream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueryIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rate_answer_tenants__tenant_slug__queries__query_id__feedback_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                query_id: string;
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_members_tenants__tenant_slug__members_get: {
         parameters: {
             query?: never;
@@ -1535,6 +1667,7 @@ export interface operations {
             query?: {
                 days?: number;
                 outcome?: ("answered" | "no_answer" | "error") | null;
+                notHelpful?: boolean;
                 before?: string | null;
                 limit?: number;
             };

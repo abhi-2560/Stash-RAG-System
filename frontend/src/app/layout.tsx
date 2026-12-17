@@ -1,5 +1,5 @@
 import { ClerkProvider } from "@clerk/nextjs";
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Mono, Instrument_Sans } from "next/font/google";
 import "./globals.css";
 
@@ -14,6 +14,9 @@ export const metadata: Metadata = {
   title: { default: "rag-lab", template: "%s · rag-lab" },
   description: "Answers from your documents, with sources you can check.",
 };
+
+// Without "cover", iOS reports every env(safe-area-inset-*) as 0.
+export const viewport: Viewport = { viewportFit: "cover" };
 
 // Clerk draws borders at about a tenth of colorBorder's strength, which is hard to see. Its own
 // rule includes [data-variant], so this must be more specific.

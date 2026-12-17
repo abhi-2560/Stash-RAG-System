@@ -47,6 +47,8 @@ const STATUSES = {
   invited: ["Invited", "busy"],
   failed: ["Failed", "bad"],
   answered: ["Answered", "good"],
+  helpful: ["Helpful", "good"],
+  notHelpful: ["Not helpful", "bad"],
   noAnswer: ["No answer found", "busy"],
   suspended: ["Suspended", "bad"],
   disabled: ["Disabled", "quiet"],

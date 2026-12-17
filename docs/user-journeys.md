@@ -78,7 +78,7 @@ Recorded 2026-12-16.
 | M2 | Ask a question | Asks → gets an answer with citations → opens a citation to see the source passage → asks a follow-up |
 | M3 | Revisit past questions | Own history → opens an earlier answer |
 | M4 | Browse sources | Documents (read-only): what the answers draw on |
-| M5 | Give feedback *(later)* | 👍 / 👎 on an answer → shows up in the org admin's Insights (A6) |
+| M5 | Give feedback | 👍 / 👎 on an answer, with an optional comment → 👎 shows up in the org admin's Insights (A6), with the answer |
 | M6 | Lose access | Disabled by an admin → next action shows *Your account has been disabled* |
 
 **Cannot:** upload or delete documents, invite people, see other members' questions.
@@ -139,4 +139,4 @@ Routes ask for a permission, never a role.
 
 1. **Schema, roles and invites.** Fresh baseline from [db-schema.md](db-schema.md), permission split, invitations (accepted on first sign-in), disabling people, org Members page, role-aware UI, Clerk Restricted mode, waiting queue removed.
 2. **Oversight.** Org Insights with members' questions (A6), super admin usage and cost overview (S3), audit log page (S8), organization suspension (S7).
-3. **Growth.** Answer feedback (M5), collections with access control (A7).
+3. **Growth.** Collections with access control (A7).

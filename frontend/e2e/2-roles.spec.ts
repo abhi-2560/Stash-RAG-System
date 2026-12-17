@@ -174,17 +174,29 @@ test("the owner sees who joined, and changes who the org admin is", async ({ bro
   await expect(admin).toHaveText("Org admin");
   await expect(member).toHaveText("Member");
 
+  // Demoting asks first, and saying no changes nothing.
+  await choose(owner, `Role of ${testUser("orgAdmin").email}`, "Member");
+  await dialog(owner).getByRole("button", { name: "Keep as org admin" }).click();
+  await expect(dialog(owner)).toBeHidden();
+  await expect(admin).toHaveText("Org admin");
+
   await choose(owner, `Role of ${testUser("orgAdmin").email}`, "Member"); // the only one
+  await dialog(owner).getByRole("button", { name: "Make member" }).click();
   await expect(
-    owner.getByText("The organization needs at least one active org admin."),
+    dialog(owner).getByText("The organization needs at least one active org admin."),
   ).toBeVisible();
+  await dialog(owner).getByRole("button", { name: "Keep as org admin" }).click();
+  await expect(dialog(owner)).toBeHidden();
+
   await choose(owner, `Role of ${testUser("member").email}`, "Org admin");
   await expect(member).toHaveText("Org admin");
   await choose(owner, `Role of ${testUser("orgAdmin").email}`, "Member");
+  await dialog(owner).getByRole("button", { name: "Make member" }).click();
   await expect(admin).toHaveText("Member");
   // Back as they were, for the files that follow.
   await choose(owner, `Role of ${testUser("orgAdmin").email}`, "Org admin");
   await choose(owner, `Role of ${testUser("member").email}`, "Member");
+  await dialog(owner).getByRole("button", { name: "Make member" }).click();
   await expect(member).toHaveText("Member");
 });
 
@@ -203,6 +215,13 @@ test("the org admin disables a member, who is shut out at once, and enables them
   await expect(admin.getByRole("listitem").filter({ hasText: self })).toContainText("(you)");
   await expect(admin.getByRole("button", { name: `Disable ${self}` })).toHaveCount(0);
 
+  // Demoting yourself says what it costs, before anything happens.
+  await choose(admin, `Role of ${self}`, "Member");
+  await expect(dialog(admin)).toContainText("You can't undo this yourself");
+  await dialog(admin).getByRole("button", { name: "Keep as org admin" }).click();
+  await expect(dialog(admin)).toBeHidden();
+  await expect(admin.getByRole("combobox", { name: `Role of ${self}` })).toHaveText("Org admin");
+
   await admin.getByRole("button", { name: `Disable ${email}` }).click();
   await dialog(admin).getByRole("button", { name: "Disable" }).click();
   await expect(admin.getByRole("button", { name: `Enable ${email}` })).toBeVisible();
@@ -220,6 +239,8 @@ test("the org admin disables a member, who is shut out at once, and enables them
   await expect(member).toHaveURL(`/t/${SLUG}/home`);
   await member.goto(`/t/${SLUG}/members`);
   await expect(member.getByText("Only org admins can manage people")).toBeVisible();
+  await member.getByRole("link", { name: "Go to my dashboard" }).click();
+  await expect(member).toHaveURL(`/t/${SLUG}/home`);
 });
 
 test("suspending shuts people out at once, even on an open page", async ({ browser }) => {

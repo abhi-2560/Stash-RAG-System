@@ -76,12 +76,17 @@ def test_failed_questions_stay_out_of_the_askers_own_history(client, world, aske
 
 
 def test_summary_counts_the_period(client, world, asked):
-    assert get(client).json() == {"answered": 1, "noAnswer": 1, "error": 1}
-    assert get(client, days=90).json() == {"answered": 2, "noAnswer": 1, "error": 1}
+    assert get(client).json() == {"answered": 1, "noAnswer": 1, "error": 1, "notHelpful": 0}
+    assert get(client, days=90).json() == {
+        "answered": 2,
+        "noAnswer": 1,
+        "error": 1,
+        "notHelpful": 0,
+    }
 
 
 def test_empty_summary(client, world):
-    assert get(client).json() == {"answered": 0, "noAnswer": 0, "error": 0}
+    assert get(client).json() == {"answered": 0, "noAnswer": 0, "error": 0, "notHelpful": 0}
 
 
 def test_questions_come_with_who_asked_and_nothing_private(client, world, asked):
@@ -100,7 +105,11 @@ def test_questions_come_with_who_asked_and_nothing_private(client, world, asked)
         "bySuperAdmin",
         "askerName",
         "askerEmail",
+        "rating",
+        "comment",
+        "answer",
     }
+    assert [r["answer"] for r in rows] == [None, None, None]
 
 
 def test_filtering_and_paging(client, world, asked):

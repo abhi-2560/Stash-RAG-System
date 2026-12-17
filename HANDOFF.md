@@ -198,6 +198,7 @@ rag-lab/                 # contents go in this root directory
 | `backend/app/documents/indexes.py` | Creates each tenant's default index version |
 | `backend/app/providers/` | `llm.py` (Gemini), `vector_store.py` (pgvector), `storage.py` (disk) |
 | `backend/app/rag/prompt.py`, `service.py` | Prompt, citation parsing, `retrieve()`, `generate_answer()`, `ask()` |
+| `backend/app/rag/feedback.py` | Ratings of answers. Only the person who asked can rate. Org admins see the answer itself only when it was rated as not helpful |
 | `backend/app/rag/followup.py`, `conversations.py` | Chats, and rewriting a follow-up into a standalone question before the search. Earlier answers are only used for the rewrite, never as a source. After changing the rewrite prompt or the model, run `tests/check_followups.py` (real Gemini) |
 | `backend/app/evals/` | The harness: `config`, `dataset`, `metrics`, `judge`, `cache`, `runner`, `report`, `labels`, and the command line in `__main__.py` |
 | `rag-eval` | Runs the harness from the repo root |
@@ -286,6 +287,7 @@ The other modules in the planned layout don't exist yet. Create each one when it
   - Chunks are up to 1,600 characters with up to 200 of overlap, and never cross a PDF page, so page citations are exact.
   - The model cites sources as `[S1]`. An answer with no valid citation is turned into a refusal. A row in `queries` with no citations means "not answered".
   - `retrieve()` and `generate_answer()` store nothing, and the app and the harness both use them, so evals measure the real code.
+  - The app streams answers (`/query/stream`, one JSON object per line) through the same steps as `/query`. Text is only sent up to the last citation that has arrived (`cited_so_far()` in `prompt.py`), because an answer without citations is discarded and must never have been shown. Short answers therefore arrive in one piece. Stopping or leaving ends the request to the model, and nothing is saved. Gemini sometimes reports being busy in the middle of a stream that began with a 200; the whole answer is then requested again without streaming.
   - `queries.cost_usd` is left empty. Tokens are stored, so cost can be worked out later.
   - Scanned PDFs fail with a clear message, since OCR is not in v1. Uploads are limited to 25 MB.
 

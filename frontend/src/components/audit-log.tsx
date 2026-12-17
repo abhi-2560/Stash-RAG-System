@@ -1,9 +1,9 @@
 "use client";
 
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Card, Page, PageHeader } from "@/components/page";
-import { ErrorText, Loading, LoadError, Message } from "@/components/states";
+import { DashboardLink, ErrorText, Loading, LoadError, Message } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { unwrap, useApi } from "@/lib/api";
 import type { components } from "@/lib/api-schema";
 import { describeAudit, timeAgo } from "@/lib/format";
+import { setSearchParam } from "@/lib/search-params";
 import { useMe, useTenants } from "@/lib/queries";
 
 type Entry = components["schemas"]["AuditEntryOut"];
@@ -39,7 +40,7 @@ export function AuditLog() {
   if (me.data.persona !== "super_admin") {
     return (
       <main>
-        <Message title="Only the super admin can open this page" />
+        <Message title="Only the super admin can open this page" action={<DashboardLink />} />
       </main>
     );
   }
@@ -49,8 +50,11 @@ export function AuditLog() {
 function Entries() {
   const api = useApi();
   const tenants = useTenants();
-  const [category, setCategory] = useState<Category | "changes">("changes");
-  const [tenant, setTenant] = useState(EVERYWHERE);
+  // In the address, so a reload or a shared link shows the same events.
+  const params = useSearchParams();
+  const kind = params.get("kind") ?? "";
+  const category = (Object.hasOwn(CATEGORIES, kind) ? kind : "changes") as Category | "changes";
+  const tenant = params.get("organization") ?? EVERYWHERE;
 
   const entries = useInfiniteQuery({
     queryKey: ["admin", "audit", category, tenant],
@@ -77,7 +81,10 @@ function Entries() {
     <Page>
       <PageHeader title="Audit log" description="Who did what, and when. Newest first." />
       <div className="flex flex-wrap gap-2">
-        <Select value={category} onValueChange={(value) => setCategory(value as Category)}>
+        <Select
+          value={category}
+          onValueChange={(value) => setSearchParam("kind", value === "changes" ? null : value)}
+        >
           <SelectTrigger aria-label="Kind of event" className="w-52">
             <SelectValue />
           </SelectTrigger>
@@ -89,7 +96,12 @@ function Entries() {
             ))}
           </SelectContent>
         </Select>
-        <Select value={tenant} onValueChange={setTenant}>
+        <Select
+          value={tenant}
+          onValueChange={(value) =>
+            setSearchParam("organization", value === EVERYWHERE ? null : value)
+          }
+        >
           <SelectTrigger aria-label="Organization" className="w-52">
             <SelectValue />
           </SelectTrigger>

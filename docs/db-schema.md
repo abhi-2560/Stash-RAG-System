@@ -57,7 +57,7 @@ erDiagram
 |---|---|
 | Access | `tenants`, `users`, `invitations`, `audit_log` |
 | Knowledge base | `documents`, `index_versions`, `chunks` |
-| Usage | `conversations`, `queries`, `query_feedback` (later) |
+| Usage | `conversations`, `queries`, `query_feedback` |
 | Evals (super admin) | `eval_datasets`, `eval_questions`, `eval_runs`, `eval_results`, `llm_cache` |
 
 ## Access
@@ -300,15 +300,17 @@ Indexes:
 - `(tenant_id, user_id, created_at DESC)`: a member's own history
 - `(tenant_id, created_at DESC) WHERE outcome = 'no_answer'`: questions the knowledge base couldn't answer
 
-### `query_feedback` (later)
+### `query_feedback`
+
+Whether an answer helped, from the person who asked. One per answer; added in migration `0004`.
 
 | Column | Type | Constraints |
 |---|---|---|
 | `tenant_id`, `query_id` | uuid | PK; FK → `queries (tenant_id, id)` ON DELETE CASCADE |
 | `user_id` | uuid | NOT NULL, FK → `users.id` |
 | `rating` | smallint | NOT NULL, `CHECK (rating IN (-1, 1))` |
-| `comment` | text | NULL |
-| `created_at` | timestamptz | NOT NULL |
+| `comment` | text | NULL, 1–1000 characters |
+| `created_at`, `updated_at` | timestamptz | NOT NULL |
 
 ## Evals
 

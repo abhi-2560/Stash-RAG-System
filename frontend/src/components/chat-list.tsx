@@ -2,7 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, MessageSquare, Pencil, Plus } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type MouseEvent } from "react";
 import { ErrorText } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,6 +21,14 @@ type Props = {
   activeId: string | null;
   onOpen: (id: string | null) => void;
 };
+
+/** A plain click switches chats in place. With Cmd, Ctrl or Shift, the browser follows the
+ * link, to a new tab or window. */
+function openHere(event: MouseEvent, open: () => void) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  open();
+}
 
 function grouped(chats: Conversation[]) {
   const today = new Date().toDateString();
@@ -45,20 +53,20 @@ export function ChatSidebar({ chats, activeId, onOpen }: Props) {
             <ul className="space-y-0.5">
               {group.map((chat) => (
                 <li key={chat.id}>
-                  <button
-                    type="button"
+                  <a
+                    href={`?c=${chat.id}`}
                     aria-current={chat.id === activeId ? "true" : undefined}
                     title={chat.title}
-                    onClick={() => onOpen(chat.id)}
+                    onClick={(event) => openHere(event, () => onOpen(chat.id))}
                     className={cn(
-                      "focus-visible:ring-ring w-full cursor-pointer truncate rounded-lg px-3 py-2 text-left text-sm outline-none focus-visible:ring-2",
+                      "focus-visible:ring-ring block truncate rounded-lg px-3 py-2 text-left text-sm outline-none focus-visible:ring-2",
                       chat.id === activeId
                         ? "bg-secondary font-medium"
                         : "text-muted-foreground hover:bg-muted hover:text-foreground",
                     )}
                   >
                     {chat.title}
-                  </button>
+                  </a>
                 </li>
               ))}
             </ul>
@@ -84,10 +92,15 @@ export function ChatMenu({ chats, activeId, onOpen }: Props) {
             {chats.map((chat) => (
               <DropdownMenuItem
                 key={chat.id}
-                onSelect={() => onOpen(chat.id)}
+                asChild
                 className={cn(chat.id === activeId && "bg-secondary")}
               >
-                <span className="truncate">{chat.title}</span>
+                <a
+                  href={`?c=${chat.id}`}
+                  onClick={(event) => openHere(event, () => onOpen(chat.id))}
+                >
+                  <span className="truncate">{chat.title}</span>
+                </a>
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>

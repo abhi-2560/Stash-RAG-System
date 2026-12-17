@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { ArrowUp, Square } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -15,13 +15,15 @@ import {
 } from "react";
 import { AnswerView } from "@/components/answer";
 import { ChatMenu, ChatSidebar, ChatTitle } from "@/components/chat-list";
+import { Feedback } from "@/components/feedback";
 import { PageHeader } from "@/components/page";
 import { OrgTabs } from "@/components/shell";
 import { ErrorText, InlineError, Loading, LoadError, Message } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { unwrap, useApi, type Answer } from "@/lib/api";
+import { useApi, type Answer, type PastAnswer } from "@/lib/api";
+import { ask as askStreaming, type Partial as PartialAnswer } from "@/lib/ask";
 import { count, timeAgo } from "@/lib/format";
 import {
   isWorking,
@@ -41,6 +43,7 @@ type Exchange = {
   chat: string;
   question: string;
   askedAt?: string; // earlier questions only
+  partial?: PartialAnswer; // while it is being written
   answer?: Answer;
   error?: Error;
   stopped?: boolean;
@@ -93,6 +96,18 @@ export function Chat({ slug }: { slug: string }) {
     if (handedOver) router.replace(`/t/${slug}/chat`);
   }, [handedOver, router, slug]);
   const main = useRef<HTMLElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  // The box can be typed in before React has loaded. Without this, what was typed by then
+  // is erased by the next render.
+  useLayoutEffect(() => {
+    const typed = box.current?.value;
+    if (typed) setDraft(typed.slice(0, MAX_QUESTION));
+  }, []);
+  // Ready to type on a computer. On a phone this would open the keyboard over the page.
+  useEffect(() => {
+    const idle = !document.activeElement || document.activeElement === document.body;
+    if (idle && window.matchMedia("(pointer: fine)").matches) box.current?.focus();
+  }, []);
   const latest = useRef<HTMLElement>(null);
   const running = useRef<AbortController>(null);
 
@@ -121,6 +136,7 @@ export function Chat({ slug }: { slug: string }) {
 
   const ask = useMutation({
     mutationFn: ({
+      key,
       chat,
       question,
       signal,
@@ -130,13 +146,9 @@ export function Chat({ slug }: { slug: string }) {
       question: string;
       signal: AbortSignal;
     }) =>
-      unwrap(
-        api.POST("/tenants/{tenant_slug}/query", {
-          params: { path: { tenant_slug: slug } },
-          body: { question, conversationId: chat },
-          signal,
-        }),
-      ),
+      askStreaming(api, slug, { question, conversationId: chat }, signal, (partial) => {
+        if (!signal.aborted) update(key, { partial });
+      }),
     onSuccess: (answer, { key }) => {
       update(key, { answer });
       // Only marks it: the answer is on the page already.
@@ -206,8 +218,23 @@ export function Chat({ slug }: { slug: string }) {
     }
   }
 
+  /** Remembers a rating wherever the answer is kept, so it survives switching chats. */
+  function rated({ key, answer }: Exchange, rating: Answer["rating"]) {
+    update(key, { answer: { ...answer!, rating } });
+    queries.setQueriesData<InfiniteData<PastAnswer[]>>(
+      { queryKey: keys.history(slug) },
+      (data) =>
+        data && {
+          ...data,
+          pages: data.pages.map((page) =>
+            page.map((past) => (past.id === answer!.id ? { ...past, rating } : past)),
+          ),
+        },
+    );
+  }
+
   function retry({ key, chat, question }: Exchange) {
-    update(key, { error: undefined, stopped: undefined });
+    update(key, { partial: undefined, error: undefined, stopped: undefined });
     start(key, chat, question);
   }
 
@@ -267,66 +294,82 @@ export function Chat({ slug }: { slug: string }) {
             ) : (
               <Welcome slug={slug} ready={ready} working={working > 0} canEdit={canEdit} />
             ))}
-          {exchanges.map((exchange, index) => (
-            <article
-              key={exchange.key}
-              ref={index === exchanges.length - 1 ? latest : undefined}
-              className="scroll-mt-2 border-b py-8 last:min-h-[60vh] last:border-0"
-            >
-              <div className="mb-4">
-                <h2 className="max-w-prose text-lg font-semibold break-words whitespace-pre-wrap">
-                  {exchange.question}
-                </h2>
-                {exchange.answer?.searchQuery && (
-                  <p className="text-muted-foreground mt-1 max-w-prose text-sm break-words">
-                    Searched for: {exchange.answer.searchQuery}
-                  </p>
+          {exchanges.map((exchange, index) => {
+            const { answer, partial, error, stopped } = exchange;
+            const searchQuery = (answer ?? partial)?.searchQuery;
+            const view = answer ?? (partial?.answer ? { ...partial, answered: true } : null);
+            const writing = !answer && !error && !stopped;
+            return (
+              <article
+                key={exchange.key}
+                ref={index === exchanges.length - 1 ? latest : undefined}
+                className="scroll-mt-2 border-b py-8 last:min-h-[60vh] last:border-0"
+              >
+                <div className="mb-4">
+                  <h2 className="max-w-prose text-lg font-semibold break-words whitespace-pre-wrap">
+                    {exchange.question}
+                  </h2>
+                  {searchQuery && (
+                    <p className="text-muted-foreground mt-1 max-w-prose text-sm break-words">
+                      Searched for: {searchQuery}
+                    </p>
+                  )}
+                  {exchange.askedAt && (
+                    <p className="text-muted-foreground mt-0.5 text-sm">
+                      {timeAgo(exchange.askedAt)}
+                    </p>
+                  )}
+                </div>
+                <div aria-live="polite" aria-busy={writing} className="space-y-4">
+                  {view && <AnswerView slug={slug} answer={view} documents={documents.data} />}
+                  {(error || stopped) && (
+                    <div className="flex flex-wrap items-center gap-3">
+                      {error ? (
+                        <ErrorText error={error} />
+                      ) : (
+                        <p className="text-muted-foreground text-sm">You stopped this question.</p>
+                      )}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={ask.isPending}
+                        onClick={() => retry(exchange)}
+                      >
+                        Try again
+                      </Button>
+                    </div>
+                  )}
+                  {writing && (
+                    <div className="max-w-prose space-y-2.5">
+                      {!view && <span className="sr-only">Searching your documents</span>}
+                      {!view && <Skeleton className="h-4 w-full" />}
+                      {!view && <Skeleton className="h-4 w-11/12" />}
+                      <Skeleton className="h-4 w-2/3" />
+                    </div>
+                  )}
+                </div>
+                {answer?.answered && (
+                  <Feedback
+                    slug={slug}
+                    answer={answer}
+                    onRated={(rating) => rated(exchange, rating)}
+                  />
                 )}
-                {exchange.askedAt && (
-                  <p className="text-muted-foreground mt-0.5 text-sm">
-                    {timeAgo(exchange.askedAt)}
-                  </p>
-                )}
-              </div>
-              <div aria-live="polite">
-                {exchange.answer ? (
-                  <AnswerView slug={slug} answer={exchange.answer} documents={documents.data} />
-                ) : exchange.error || exchange.stopped ? (
-                  <div className="flex flex-wrap items-center gap-3">
-                    {exchange.error ? (
-                      <ErrorText error={exchange.error} />
-                    ) : (
-                      <p className="text-muted-foreground text-sm">You stopped this question.</p>
-                    )}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={ask.isPending}
-                      onClick={() => retry(exchange)}
-                    >
-                      Try again
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="max-w-prose space-y-2.5">
-                    <span className="sr-only">Searching your documents</span>
-                    <Skeleton className="h-4 w-full" />
-                    <Skeleton className="h-4 w-11/12" />
-                    <Skeleton className="h-4 w-2/3" />
-                  </div>
-                )}
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
 
-        <form onSubmit={submit} className="bg-background sticky bottom-0 pb-4">
+        <form
+          onSubmit={submit}
+          className="bg-background sticky bottom-0 pb-[max(1rem,env(safe-area-inset-bottom))]"
+        >
           <div className="bg-card border-input focus-within:border-ring focus-within:ring-ring/30 flex items-end gap-2 rounded-xl border p-2 focus-within:ring-3">
             <Textarea
               aria-label="Your question"
               aria-describedby="question-hint"
+              ref={box}
               placeholder="Ask a question about your documents"
-              autoFocus
               rows={1}
               maxLength={MAX_QUESTION}
               value={draft}
@@ -417,7 +460,7 @@ function Welcome({
 }) {
   if (ready > 0) {
     return (
-      <Message title="What would you like to know?">
+      <Message as="h2" title="What would you like to know?">
         Answers come only from your {ready === 1 ? "document" : `${ready} documents`}, and every
         statement links to the passage it came from.
       </Message>
@@ -425,7 +468,7 @@ function Welcome({
   }
   if (!canEdit && !working) {
     return (
-      <Message title="No documents yet">
+      <Message as="h2" title="No documents yet">
         Your org admins add the documents that questions are answered from. You can ask as soon as
         the first one is ready.
       </Message>
@@ -433,6 +476,7 @@ function Welcome({
   }
   return (
     <Message
+      as="h2"
       title={working ? "Your documents are being processed" : "Add a document to get started"}
       action={
         <Button asChild variant={working ? "outline" : "default"}>

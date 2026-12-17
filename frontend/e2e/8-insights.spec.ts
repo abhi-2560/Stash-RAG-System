@@ -27,7 +27,9 @@ test("an org admin sees what a member asked, and what had no answer", async ({ b
   const member = await open(browser, "member", `/t/${SLUG}/chat`);
   await expect(member.getByText("admins can see your questions, with your name")).toBeVisible();
   await expect(await ask(member, "How long are backups kept?")).toContainText("35 days");
-  await expect(await ask(member, UNANSWERABLE)).toContainText("I couldn't find an answer");
+  const unanswered = await ask(member, UNANSWERABLE);
+  await expect(unanswered).toContainText("I couldn't find an answer");
+  await expect(unanswered).toContainText("ask your org admin to add a document");
 
   await admin.getByRole("link", { name: "Insights", exact: true }).click();
   await expect(admin).toHaveURL(`/t/${SLUG}/insights`);
@@ -40,6 +42,17 @@ test("an org admin sees what a member asked, and what had no answer", async ({ b
   await expect(questions.getByRole("listitem").filter({ hasText: "35 days" })).toHaveCount(0);
   await expect(questions).not.toContainText("How long are backups kept?");
   await expect(admin.getByText("good hints for what to add")).toBeVisible();
+
+  // Filters are in the address.
+  await choose(admin, "Period", "Last 7 days");
+  await expect(admin).toHaveURL(/show=no_answer/);
+  await expect(admin).toHaveURL(/days=7/);
+  await admin.reload();
+  await expect(admin.getByRole("combobox", { name: "Period" })).toHaveText("Last 7 days");
+  await expect(admin.getByRole("button", { name: /^No answer found/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
 
   await admin.getByRole("button", { name: /^Answered/ }).click();
   await expect(questions).toContainText("How long are backups kept?");
@@ -73,6 +86,11 @@ test("the super admin reads the audit log", async ({ browser }) => {
 
   await choose(owner, "Kind of event", "Invitations");
   await expect(events).toContainText(`Invited ${testUser("member").email} as member`);
+  await expect(events).not.toContainText("Deleted the document");
+
+  await expect(owner).toHaveURL(/kind=invitations/);
+  await owner.reload();
+  await expect(owner.getByRole("combobox", { name: "Kind of event" })).toHaveText("Invitations");
   await expect(events).not.toContainText("Deleted the document");
 
   await choose(owner, "Kind of event", "Super admin visits");

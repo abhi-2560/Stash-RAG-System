@@ -15,6 +15,8 @@ test("follow-up questions, in chats that keep to themselves", async ({ page, bro
   await addDocuments(page, SLUG, "operations.md");
   await page.goto(`/t/${SLUG}/chat`);
   await expect(page.getByRole("main")).toHaveAttribute("aria-busy", "false");
+  await expect(page.getByLabel("Your question")).toBeFocused(); // a computer: ready to type
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
   const chats = page.getByRole("navigation", { name: "Your chats" });
 
   await test.step("a new chat: the first question is searched for as typed", async () => {
@@ -47,7 +49,9 @@ test("follow-up questions, in chats that keep to themselves", async ({ page, bro
   });
 
   await test.step("switching back shows the first chat again", async () => {
-    await chats.getByRole("button", { name: FIRST }).first().click();
+    const link = chats.getByRole("link", { name: FIRST }).first();
+    await expect(link).toHaveAttribute("href", /^\?c=/); // can be opened in a new tab
+    await link.click();
     await expect(page.getByRole("article").last()).toContainText(COMPLETED);
   });
 
@@ -55,9 +59,9 @@ test("follow-up questions, in chats that keep to themselves", async ({ page, bro
     await page.getByRole("button", { name: "Rename this chat" }).click();
     await page.getByLabel("Chat name").fill("Backup questions");
     await page.getByRole("button", { name: "Save" }).click();
-    await expect(chats.getByRole("button", { name: "Backup questions" })).toBeVisible();
+    await expect(chats.getByRole("link", { name: "Backup questions" })).toBeVisible();
     await page.reload();
-    await expect(chats.getByRole("button", { name: "Backup questions" })).toBeVisible();
+    await expect(chats.getByRole("link", { name: "Backup questions" })).toBeVisible();
   });
 
   await test.step("insights say what the follow-up stood for", async () => {
@@ -71,9 +75,13 @@ test("follow-up questions, in chats that keep to themselves", async ({ page, bro
     const context = await browser.newContext({
       storageState: signedIn("orgAdmin"),
       viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
     });
     const phone = await context.newPage();
     await phone.goto(`/t/${SLUG}/chat`);
+    await expect(phone.getByRole("main")).toHaveAttribute("aria-busy", "false");
+    await expect(phone.getByLabel("Your question")).not.toBeFocused(); // no keyboard popping up
     await phone.getByRole("button", { name: "Chats" }).click();
     await phone.getByRole("menuitem", { name: "Backup questions" }).click();
     await expect(phone.getByRole("article").last()).toContainText(COMPLETED);
