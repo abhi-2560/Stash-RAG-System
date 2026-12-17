@@ -8,10 +8,14 @@ import { ErrorText } from "@/components/states";
 import type { Answer, Citation, Document } from "@/lib/api";
 import { citationMarkers, plainPassage, repairTables } from "@/lib/citations";
 import { isViewable, useOpenDocument } from "@/lib/open-document";
+import { useCanEditDocuments } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 /** The open source, and the marker that opened it if it was opened from the answer. */
 type Selection = { marker: string; from?: HTMLElement };
+
+/** What is shown of an answer. All there is while it is still being written. */
+type Shown = Pick<Answer, "answer" | "answered" | "citations">;
 
 /** The answer, with the passages it cites beside it (below it on small screens). */
 export function AnswerView({
@@ -20,11 +24,12 @@ export function AnswerView({
   documents,
 }: {
   slug: string;
-  answer: Answer;
+  answer: Shown;
   /** The organization's documents, once they are loaded. */
   documents?: Document[];
 }) {
   const id = useId();
+  const canEdit = useCanEditDocuments();
   const [selection, setSelection] = useState<Selection | null>(null);
   const selected = selection?.marker ?? null;
 
@@ -42,7 +47,10 @@ export function AnswerView({
   if (!answer.answered) {
     return (
       <p className="text-muted-foreground max-w-prose">
-        {answer.answer} Try different words, or add a document that covers it.
+        {answer.answer}{" "}
+        {canEdit
+          ? "Try different words, or add a document that covers it."
+          : "Try different words, or ask your org admin to add a document that covers it."}
       </p>
     );
   }
@@ -90,11 +98,7 @@ const components: Components = {
   cite: ({ node }) => <Marker marker={String(node?.properties.dataMarker)} />,
 };
 
-function AnswerText({
-  answer,
-  selected,
-  onSelect,
-}: { answer: Answer } & Omit<Citing, "citations">) {
+function AnswerText({ answer, selected, onSelect }: { answer: Shown } & Omit<Citing, "citations">) {
   const { citations } = answer;
   const plugins = useMemo(() => [citationMarkers(citations)], [citations]);
   return (

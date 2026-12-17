@@ -5,7 +5,7 @@ import { useState, type FormEvent } from "react";
 import { ConfirmDialog, useDialog } from "@/components/confirm-dialog";
 import { Card, Page, PageHeader, StatusBadge } from "@/components/page";
 import { OrgTabs } from "@/components/shell";
-import { ErrorText, Loading, LoadError, Message } from "@/components/states";
+import { DashboardLink, ErrorText, Loading, LoadError, Message } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -16,7 +16,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { unwrap, useApi, type Member, type Persona } from "@/lib/api";
+import { unwrap, useApi, type Invitation, type Member, type Persona } from "@/lib/api";
 import { timeAgo } from "@/lib/format";
 import { keys, useInvitations, useMe, useMembers, type PeopleScope } from "@/lib/queries";
 
@@ -31,7 +31,7 @@ export function OrgMembers({ slug }: { slug: string }) {
   if (!superAdmin && (me.data.persona !== "org_admin" || me.data.tenant?.slug !== slug)) {
     return (
       <main>
-        <Message title="Only org admins can manage people" />
+        <Message title="Only org admins can manage people" action={<DashboardLink />} />
       </main>
     );
   }
@@ -59,6 +59,7 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
   const api = useApi();
   const queries = useQueryClient();
   const invitations = useInvitations(scope);
+  const toCancel = useDialog<Invitation>();
   const [email, setEmail] = useState("");
   const [persona, setPersona] = useState<Persona>("org_member");
   const refresh = () => queries.invalidateQueries({ queryKey: keys.invitations(scope.slug) });
@@ -80,17 +81,15 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
   });
   const sent = invite.data;
 
-  const revoke = useMutation({
-    mutationFn: (id: string) => {
-      const params = { path: { ...path, invitation_id: id } };
-      return unwrap(
-        scope.by === "super_admin"
-          ? api.DELETE("/admin/tenants/{tenant_slug}/invitations/{invitation_id}", { params })
-          : api.DELETE("/tenants/{tenant_slug}/invitations/{invitation_id}", { params }),
-      );
-    },
-    onSuccess: refresh,
-  });
+  async function revoke(id: string) {
+    const params = { path: { ...path, invitation_id: id } };
+    await unwrap(
+      scope.by === "super_admin"
+        ? api.DELETE("/admin/tenants/{tenant_slug}/invitations/{invitation_id}", { params })
+        : api.DELETE("/tenants/{tenant_slug}/invitations/{invitation_id}", { params }),
+    );
+    await refresh();
+  }
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -102,32 +101,33 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
       <h2 id="invitations" className="font-medium">
         Invitations
       </h2>
-      <form onSubmit={submit} className="flex flex-wrap gap-2">
-        <Input
-          type="email"
-          required
-          maxLength={254}
-          autoComplete="off"
-          aria-label="Email to invite"
-          placeholder="name@example.com"
-          className="min-w-52 flex-1"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-        />
-        <PersonaSelect label="Invite as" value={persona} onChange={setPersona} />
-        <Button type="submit" disabled={!email.trim() || invite.isPending}>
-          Invite
-        </Button>
-      </form>
-      {invite.error && <ErrorText error={invite.error} />}
-      {sent && (
-        <p role="status" className="text-sm">
-          {sent.emailed
-            ? `Invitation email sent to ${sent.email}.`
-            : `No email was sent to ${sent.email}: ${sent.emailProblem ?? "Clerk refused it."} If they already have an account, signing in with this email is enough to join.`}
+      <div>
+        <form onSubmit={submit} className="flex flex-wrap gap-2">
+          <Input
+            type="email"
+            required
+            maxLength={254}
+            autoComplete="off"
+            aria-label="Email to invite"
+            placeholder="name@example.com"
+            className="min-w-52 flex-1"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+          <PersonaSelect label="Invite as" value={persona} onChange={setPersona} />
+          <Button type="submit" disabled={!email.trim() || invite.isPending}>
+            Invite
+          </Button>
+        </form>
+        {/* Always present: screen readers only announce changes to a region they already know. */}
+        <p role="status" className={sent ? "mt-4 text-sm" : undefined}>
+          {sent &&
+            (sent.emailed
+              ? `Invitation email sent to ${sent.email}.`
+              : `No email was sent to ${sent.email}: ${sent.emailProblem ?? "Clerk refused it."} If they already have an account, signing in with this email is enough to join.`)}
         </p>
-      )}
-      {revoke.error && <ErrorText error={revoke.error} />}
+      </div>
+      {invite.error && <ErrorText error={invite.error} />}
       {invitations.error && <ErrorText error={invitations.error} />}
       {invitations.data && invitations.data.length > 0 && (
         <ul className="divide-y border-y">
@@ -144,9 +144,8 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={revoke.isPending}
                 aria-label={`Cancel the invitation for ${invitation.email}`}
-                onClick={() => revoke.mutate(invitation.id)}
+                onClick={() => toCancel.show(invitation)}
               >
                 Cancel
               </Button>
@@ -154,6 +153,19 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
           ))}
         </ul>
       )}
+      <ConfirmDialog
+        open={toCancel.open}
+        title={`Cancel the invitation for ${toCancel.item?.email}?`}
+        description={
+          toCancel.item?.emailed
+            ? "The link in their email will stop working. You can invite them again later."
+            : "They won't be able to join with this email. You can invite them again later."
+        }
+        confirm="Cancel invitation"
+        cancel="Keep invitation"
+        action={() => revoke(toCancel.item!.id)}
+        onClose={toCancel.close}
+      />
       <p className="text-muted-foreground text-sm">
         Each person gets an email with a sign-up link, valid for 7 days. They join when they sign up
         or sign in with the invited email.
@@ -168,6 +180,8 @@ export function Members({ scope, myId }: { scope: PeopleScope; myId?: string }) 
   const queries = useQueryClient();
   const members = useMembers(scope);
   const toDisable = useDialog<Member>();
+  const toDemote = useDialog<Member>();
+  const demotingMe = !!toDemote.item && toDemote.item.userId === myId;
   const canDisable = scope.by === "org_admin";
   const path = { tenant_slug: scope.slug };
 
@@ -236,7 +250,11 @@ export function Members({ scope, myId }: { scope: PeopleScope; myId?: string }) 
                     label={`Role of ${member.email}`}
                     value={member.persona}
                     disabled={busy}
-                    onChange={(persona) => setPersona.mutate({ userId: member.userId, persona })}
+                    onChange={(persona) =>
+                      persona === "org_member"
+                        ? toDemote.show(member)
+                        : setPersona.mutate({ userId: member.userId, persona })
+                    }
                   />
                   {canDisable &&
                     !isMe &&
@@ -274,6 +292,21 @@ export function Members({ scope, myId }: { scope: PeopleScope; myId?: string }) 
         Members ask questions and read documents. Org admins also add and delete documents, and
         manage people.
       </p>
+      <ConfirmDialog
+        open={toDemote.open}
+        title={demotingMe ? "Make yourself a member?" : `Make ${toDemote.item?.email} a member?`}
+        description={
+          demotingMe
+            ? "You'll lose Members, Insights, and the ability to add or delete documents, straight away. You can't undo this yourself: another org admin would have to make you an admin again."
+            : "They'll lose Members, Insights, and the ability to add or delete documents, straight away. You can make them an org admin again later."
+        }
+        confirm={demotingMe ? "Make me a member" : "Make member"}
+        cancel="Keep as org admin"
+        action={() =>
+          setPersona.mutateAsync({ userId: toDemote.item!.userId, persona: "org_member" })
+        }
+        onClose={toDemote.close}
+      />
       <ConfirmDialog
         open={toDisable.open}
         title={`Disable ${toDisable.item?.email}?`}

@@ -2,8 +2,10 @@
 
 import { SignOutButton, UserButton } from "@clerk/nextjs";
 import {
+  BarChart3,
   Building2,
   FileText,
+  History,
   House,
   LayoutDashboard,
   Menu,
@@ -38,6 +40,12 @@ function itemsFor(me: Me): Item[] {
         icon: Building2,
         active: (path) => path.startsWith("/admin/organizations") || path.startsWith("/t/"),
       },
+      {
+        href: "/admin/audit-log",
+        label: "Audit log",
+        icon: History,
+        active: at("/admin/audit-log"),
+      },
     ];
   }
   if (!me.tenant) return [];
@@ -52,7 +60,9 @@ function itemsFor(me: Me): Item[] {
     page("home", "Home", House),
     page("chat", "Ask", MessageSquare),
     page("documents", "Documents", FileText),
-    ...(me.persona === "org_admin" ? [page("members", "Members", Users)] : []),
+    ...(me.persona === "org_admin"
+      ? [page("members", "Members", Users), page("insights", "Insights", BarChart3)]
+      : []),
   ];
 }
 
@@ -77,6 +87,12 @@ export function Shell({ children }: { children: ReactNode }) {
   // The page renders while /me is still loading, so typing can start at once.
   return (
     <div className="flex h-dvh flex-col md:flex-row">
+      <a
+        href="#content"
+        className="bg-primary text-primary-foreground sr-only z-50 rounded-lg text-sm font-medium focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:px-4 focus:py-2"
+      >
+        Skip to content
+      </a>
       <aside className="bg-card hidden w-60 shrink-0 flex-col border-r md:flex">
         <Sidebar me={me.data} />
       </aside>
@@ -91,7 +107,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
             <Dialog.Content
               aria-describedby={undefined}
-              className="bg-card fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r"
+              className="bg-card fixed inset-y-0 left-0 z-50 flex w-64 flex-col overscroll-contain border-r"
             >
               <Dialog.Title className="sr-only">Menu</Dialog.Title>
               <Dialog.Close asChild>
@@ -113,7 +129,13 @@ export function Shell({ children }: { children: ReactNode }) {
           <UserButton />
         </div>
       </div>
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">{children}</div>
+      <div
+        id="content"
+        tabIndex={-1}
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto outline-none"
+      >
+        {children}
+      </div>
     </div>
   );
 }
@@ -131,7 +153,10 @@ function Sidebar({ me, onNavigate }: { me?: Me; onNavigate?: () => void }) {
           {me && (me.tenant?.name ?? "Platform")}
         </p>
       </div>
-      <nav aria-label="Main" className="flex flex-1 flex-col gap-1 overflow-y-auto px-3">
+      <nav
+        aria-label="Main"
+        className="flex flex-1 flex-col gap-1 overflow-y-auto overscroll-contain px-3"
+      >
         {me &&
           itemsFor(me).map(({ href, label, icon: Icon, active }) => (
             <Link
@@ -216,6 +241,7 @@ function Tabs({ slug }: { slug: string }) {
     [`/t/${slug}/chat`, "Ask"],
     [`/t/${slug}/documents`, "Documents"],
     [`/t/${slug}/members`, "Members"],
+    [`/t/${slug}/insights`, "Insights"],
   ];
   return (
     <div className="bg-card border-b px-4 pt-3 sm:px-8">

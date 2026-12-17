@@ -37,6 +37,13 @@ export async function ask(page: Page, question: string) {
   return page.getByRole("article").filter({ hasText: question }).last();
 }
 
+/** A finished answer, as the streaming endpoint sends it. */
+export const streamed = (answer: object) => ({
+  headers: { "Access-Control-Allow-Origin": "*" },
+  contentType: "application/x-ndjson",
+  body: JSON.stringify({ type: "done", answer }) + "\n",
+});
+
 export async function deleteDocument(page: Page, title: string) {
   await page.getByRole("button", { name: `Delete ${title}` }).click();
   await page.getByRole("button", { name: "Delete document" }).click();

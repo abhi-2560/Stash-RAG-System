@@ -1,3 +1,4 @@
+import json
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -106,6 +107,16 @@ class FakeLLM:
         self.prompts.append(prompt)
         reply = self.next_replies.pop(0) if self.next_replies else self.reply
         return Generation(data=reply, tokens_in=100, tokens_out=10, seconds=1)
+
+    def stream_json(self, model, *, system, prompt, schema):
+        """The same reply, a few characters at a time."""
+        generation = self.generate_json(model, system=system, prompt=prompt, schema=schema)
+        raw = json.dumps(generation.data)
+        for end in range(7, len(raw) + 7, 7):
+            yield raw[:end]
+            if self.error:
+                raise self.error
+        return generation
 
 
 @pytest.fixture

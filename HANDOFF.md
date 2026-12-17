@@ -113,7 +113,7 @@ Facts read from vendor pages on 2026-12-13:
 
 ```python
 MEMBER = {"query:run", "documents:read"}
-ORG_ADMIN = MEMBER | {"documents:write", "members:manage", "members:disable"}
+ORG_ADMIN = MEMBER | {"documents:write", "members:manage", "members:disable", "insights:read"}
 SUPER_ADMIN_PERMISSIONS = ORG_ADMIN - {"members:disable"}   # in any tenant, audited
 ```
 
@@ -123,6 +123,8 @@ SUPER_ADMIN_PERMISSIONS = ORG_ADMIN - {"members:disable"}   # in any tenant, aud
 | Upload, retry, and delete documents | any tenant | own tenant | no |
 | Invite people, change personas | any tenant | own tenant | no |
 | Disable and re-enable people | no | own tenant | no |
+| See everyone's questions and who asked (Insights) | any tenant | own tenant | no |
+| Read the audit log | yes | no | no |
 | Create, rename, and suspend tenants | yes | no | no |
 | Evals, index settings, model choice | yes | no | no |
 | Usage and cost across tenants | yes | no | no |
@@ -185,7 +187,7 @@ rag-lab/                 # contents go in this root directory
 | `backend/migrations/sql/procrastinate_3.12.0.sql` | Unmodified copy from the Procrastinate package |
 | `backend/app/config.py` | `Settings` (all processes), `ClerkSettings` (API), `GeminiSettings` (API and worker) |
 | `backend/app/db/models.py`, `session.py` | SQLAlchemy models, engine, `get_session` dependency |
-| `backend/app/main.py`, `api/` | FastAPI app and routes: `health`, `me`, `documents`, `query`, `members` (an org admin's people, shared with `admin`), `admin`; `limits.py` caps request size |
+| `backend/app/main.py`, `api/` | FastAPI app and routes: `health`, `me`, `documents`, `query`, `members` (an org admin's people, shared with `admin`), `insights`, `admin` (including the audit log); `limits.py` caps request size |
 | `backend/app/auth/clerk.py` | Session token checks and the Clerk user lookup |
 | `backend/app/auth/permissions.py` | Persona-to-permission map |
 | `backend/app/auth/dependencies.py` | `CurrentUser`, `SuperAdmin`, `require_tenant(permission)` |
@@ -196,6 +198,8 @@ rag-lab/                 # contents go in this root directory
 | `backend/app/documents/indexes.py` | Creates each tenant's default index version |
 | `backend/app/providers/` | `llm.py` (Gemini), `vector_store.py` (pgvector), `storage.py` (disk) |
 | `backend/app/rag/prompt.py`, `service.py` | Prompt, citation parsing, `retrieve()`, `generate_answer()`, `ask()` |
+| `backend/app/rag/feedback.py` | Ratings of answers. Only the person who asked can rate. Org admins see the answer itself only when it was rated as not helpful |
+| `backend/app/rag/followup.py`, `conversations.py` | Chats, and rewriting a follow-up into a standalone question before the search. Earlier answers are only used for the rewrite, never as a source. After changing the rewrite prompt or the model, run `tests/check_followups.py` (real Gemini) |
 | `backend/app/evals/` | The harness: `config`, `dataset`, `metrics`, `judge`, `cache`, `runner`, `report`, `labels`, and the command line in `__main__.py` |
 | `rag-eval` | Runs the harness from the repo root |
 | `evals/datasets/kubernetes-v1.jsonl` | Golden questions, with evidence as exact quotes |
@@ -210,7 +214,7 @@ rag-lab/                 # contents go in this root directory
 | `backend/app/worker.py` | Procrastinate app; restarts jobs of dead workers, removes old jobs |
 | `backend/app/seed.py` | Default tenant and super admin |
 | `backend/app/openapi.py` | Prints the API description for `pnpm gen:api` |
-| `frontend/src/app/` | Routes: `/` (public landing page), `/sign-in`, `/sign-up` (form only with an invitation link), `/start` (sends each role to its dashboard), `/t/[slug]/home`, `/t/[slug]/chat`, `/t/[slug]/documents`, `/t/[slug]/members` (org admins and super admin), `/admin` (super admin dashboard), `/admin/organizations`, `/admin/organizations/[slug]` |
+| `frontend/src/app/` | Routes: `/` (public landing page), `/sign-in`, `/sign-up` (form only with an invitation link), `/start` (sends each role to its dashboard), `/t/[slug]/home`, `/t/[slug]/chat`, `/t/[slug]/documents`, `/t/[slug]/members` and `/t/[slug]/insights` (org admins and super admin), `/admin/audit-log` (super admin), `/admin` (super admin dashboard), `/admin/organizations`, `/admin/organizations/[slug]` |
 | `frontend/src/components/shell.tsx`, `page.tsx` | The app layout (role-based sidebar, no-access screens, super admin's organization tabs) and the shared page header, card, and status badge. New pages use these |
 | `frontend/src/components/` | The pages' contents, the header, and shadcn/ui in `ui/` |
 | `frontend/src/lib/` | API client, queries, citation markers, formatting, and their tests |
@@ -283,6 +287,7 @@ The other modules in the planned layout don't exist yet. Create each one when it
   - Chunks are up to 1,600 characters with up to 200 of overlap, and never cross a PDF page, so page citations are exact.
   - The model cites sources as `[S1]`. An answer with no valid citation is turned into a refusal. A row in `queries` with no citations means "not answered".
   - `retrieve()` and `generate_answer()` store nothing, and the app and the harness both use them, so evals measure the real code.
+  - The app streams answers (`/query/stream`, one JSON object per line) through the same steps as `/query`. Text is only sent up to the last citation that has arrived (`cited_so_far()` in `prompt.py`), because an answer without citations is discarded and must never have been shown. Short answers therefore arrive in one piece. Stopping or leaving ends the request to the model, and nothing is saved. Gemini sometimes reports being busy in the middle of a stream that began with a 200; the whole answer is then requested again without streaming.
   - `queries.cost_usd` is left empty. Tokens are stored, so cost can be worked out later.
   - Scanned PDFs fail with a clear message, since OCR is not in v1. Uploads are limited to 25 MB.
 

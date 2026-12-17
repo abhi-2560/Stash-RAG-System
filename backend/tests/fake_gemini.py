@@ -3,7 +3,7 @@ the same result every time.
 
 Embeddings are made from the words of a text, so texts that share words are close. Answers
 quote the sentence that shares the most words with the question, or refuse if none shares
-enough.
+enough. A question with the word "everything" gets every sentence of the best source.
 
     uv run uvicorn --app-dir tests fake_gemini:app --port 8190
 
@@ -18,10 +18,11 @@ import math
 import os
 import re
 import time
+from collections.abc import AsyncGenerator
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.db.models import EMBEDDING_DIMENSIONS
 
@@ -67,7 +68,23 @@ async def model(call: str, request: Request) -> Any:
         return embed_batch(body)
     stats["answers"] += 1
     await asyncio.sleep(ANSWER_SECONDS)
-    return generate(body)
+    reply = generate(body)
+    if call.endswith(":streamGenerateContent"):
+        return StreamingResponse(stream(reply), media_type="text/event-stream")
+    return reply
+
+
+async def stream(reply: dict[str, Any]) -> AsyncGenerator[str]:
+    """The same reply in pieces, each ending after a citation, with pauses between them."""
+    text = reply["candidates"][0]["content"]["parts"][0]["text"]
+    pieces = [piece for piece in re.split(r"(?<=\[S\d\])", text) if piece]
+    for number, piece in enumerate(pieces):
+        if 0 < number < len(pieces) - 1:
+            await asyncio.sleep(1.5)
+        part = {"candidates": [{"content": {"parts": [{"text": piece}]}}]}
+        yield f"data: {json.dumps(part)}\r\n\r\n"
+    end = {"candidates": [{"finishReason": "STOP"}], "usageMetadata": reply["usageMetadata"]}
+    yield f"data: {json.dumps(end)}\r\n\r\n"
 
 
 def embed_batch(body: dict[str, Any]) -> Any:
@@ -98,8 +115,28 @@ def quota_error(wait: float) -> dict[str, Any]:
     }
 
 
+def rewrite(prompt: str) -> dict[str, Any]:
+    """A message starting with "And" follows on from the question before it. Anything else
+    stands on its own."""
+    message = prompt.rsplit("Latest message: ", 1)[1]
+    previous = re.findall(r"^User: (.*)$", prompt, re.MULTILINE)[-1]
+    if message.lower().startswith("and "):
+        message = f"{previous} {message[4:]}"
+    return {
+        "candidates": [
+            {
+                "content": {"parts": [{"text": json.dumps({"question": message})}]},
+                "finishReason": "STOP",
+            }
+        ],
+        "usageMetadata": {"promptTokenCount": len(prompt) // 4, "candidatesTokenCount": 10},
+    }
+
+
 def generate(body: dict[str, Any]) -> dict[str, Any]:
     prompt = body["contents"][0]["parts"][0]["text"]
+    if "question" in body["generationConfig"]["responseJsonSchema"]["properties"]:
+        return rewrite(prompt)
     question = set(words(prompt.rsplit("Question: ", 1)[1])) - STOP_WORDS
     sources = re.findall(r"\[(S\d+)\][^\n]*\n<source>\n(.*?)\n</source>", prompt, re.DOTALL)
     best = max(
@@ -110,7 +147,12 @@ def generate(body: dict[str, Any]) -> dict[str, Any]:
         ),
         default=(0, 0, "", ""),
     )
-    if best[0] * 2 >= len(question) > 0:
+    if "everything" in question and best[0]:
+        # All sentences of the best source, to have an answer that takes a while.
+        source = dict(sources)[best[3]]
+        facts = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", source) if s.strip()[-1:] == "."]
+        reply = {"answerable": True, "answer": " ".join(f"{f} [{best[3]}]" for f in facts)}
+    elif best[0] * 2 >= len(question) > 0:
         reply = {"answerable": True, "answer": f"{best[2]} [{best[3]}]"}
     else:
         reply = {"answerable": False, "answer": ""}

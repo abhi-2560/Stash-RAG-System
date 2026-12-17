@@ -28,7 +28,7 @@ class Gemini:
         assert request.headers["x-goog-api-key"] == "key" and "key=" not in str(request.url)
         base, _, method = str(request.url).rpartition(":")
         assert base == "https://generativelanguage.googleapis.com/v1beta/models/m"
-        assert method in ("batchEmbedContents", "generateContent")
+        assert method in ("batchEmbedContents", "generateContent", "streamGenerateContent?alt=sse")
         body = json.loads(request.content)
         self.requests.append(body)
         response = self.responses.pop(0) if self.responses else None
@@ -37,6 +37,8 @@ class Gemini:
         if response is None:  # embeddings for whatever was asked
             items = [{"values": [1.0] * EMBEDDING_DIMENSIONS} for _ in body["requests"]]
             return httpx2.Response(200, json={"embeddings": items})
+        if isinstance(response, bytes):
+            return httpx2.Response(200, content=response)
         return httpx2.Response(response[0], json=response[1])
 
     def generate(self):
@@ -171,3 +173,84 @@ def test_large_documents_fit_the_free_tiers_token_limit(monkeypatch) -> None:
     vectors = client.embed_documents("m", chunks, title="T")
     assert vectors == [fake_gemini.embed(chunk) for chunk in chunks]  # all of them, in order
     assert clock[0] - 1000 < 6 * 60  # 152,000 tokens need at least five minutes
+
+
+# --- Streaming ---
+
+
+def events(*texts: str, reason: str | None = "STOP") -> bytes:
+    bodies = [{"candidates": [{"content": {"parts": [{"text": text}]}}]} for text in texts]
+    bodies.append(
+        {
+            "candidates": [{"content": {"parts": [{"text": ""}]}} | {"finishReason": reason}],
+            "usageMetadata": {"promptTokenCount": 7, "candidatesTokenCount": 2},
+        }
+    )
+    return "".join(f"data: {json.dumps(body)}\r\n\r\n" for body in bodies).encode()
+
+
+def stream(gemini: Gemini) -> tuple[list[str], object]:
+    chunks, steps = [], gemini.client.stream_json("m", system="s", prompt="p", schema={})
+    while True:
+        try:
+            chunks.append(next(steps))
+        except StopIteration as done:
+            return chunks, done.value
+
+
+def test_stream_json() -> None:
+    chunks, result = stream(Gemini(events('{"a":', " 1}")))
+    assert chunks == ['{"a":', '{"a": 1}']
+    assert (result.data, result.tokens_in, result.tokens_out) == ({"a": 1}, 7, 2)
+
+
+def test_a_stream_is_retried_until_it_starts() -> None:
+    gemini = Gemini(rate_limit("PerMinute"), httpx2.ConnectError("x"), events('{"a": 1}'))
+    assert stream(gemini)[1].data == {"a": 1}
+    assert gemini.waits == [7, 2]
+
+
+def test_a_stream_is_not_retried_once_text_arrived() -> None:
+    class Breaks(httpx2.SyncByteStream):
+        def __iter__(self):
+            yield events("{").split(b"\r\n\r\n")[0] + b"\r\n\r\n"
+            raise httpx2.ReadError("gone")
+
+    gemini = Gemini()
+    gemini.client._client._transport = httpx2.MockTransport(
+        lambda request: httpx2.Response(200, stream=Breaks())
+    )
+    with pytest.raises(LLMUnavailable):
+        stream(gemini)
+    assert gemini.waits == []
+
+
+@pytest.mark.parametrize("reason", ["MAX_TOKENS", "SAFETY", None])
+def test_a_stream_that_ends_early_is_an_error(reason) -> None:
+    with pytest.raises(LLMError):
+        stream(Gemini(events('{"a": 1}', reason=reason)))
+
+
+BUSY = b'data: {"error": {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}}\r\n\r\n'
+
+
+def test_busy_in_the_middle_of_a_stream() -> None:
+    started = events('{"a":').split(b"\r\n\r\n")[0] + b"\r\n\r\n"
+    gemini = Gemini(started + BUSY + b"{\n}\n")
+    with pytest.raises(LLMUnavailable, match="high demand"):
+        stream(gemini)
+    assert gemini.waits == []  # text was passed on already
+    gemini = Gemini(BUSY, events('{"a": 1}'))  # nothing was, so it starts over
+    assert stream(gemini)[1].data == {"a": 1}
+
+
+def test_a_stream_that_just_ends_is_worth_trying_again() -> None:
+    with pytest.raises(LLMUnavailable):
+        stream(Gemini(events('{"a": 1}', reason=None)))
+
+
+def test_a_blocked_prompt_is_not() -> None:
+    blocked = b'data: {"promptFeedback": {"blockReason": "SAFETY"}}\r\n\r\n'
+    with pytest.raises(LLMError) as error:
+        stream(Gemini(blocked))
+    assert not isinstance(error.value, LLMUnavailable)

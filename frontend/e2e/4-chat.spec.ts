@@ -54,7 +54,7 @@ test("content from a document can't load or run anything", async ({ page }) => {
 });
 
 test("a failed question can be tried again", async ({ page }) => {
-  await page.route("**/query", (route) =>
+  await page.route("**/query/stream", (route) =>
     route.fulfill({
       status: 503,
       headers: { "Access-Control-Allow-Origin": "*" },

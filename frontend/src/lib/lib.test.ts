@@ -1,8 +1,9 @@
 import type { Element, Root } from "hast";
 import { describe as group, expect, test } from "vitest";
 import { ApiError, describe, shouldRetry, unwrap, type Citation } from "./api";
+import { readLines } from "./ask";
 import { citationMarkers, plainPassage, repairTables } from "./citations";
-import { count, slugify, timeAgo, uploadProblem } from "./format";
+import { describeAudit, count, slugify, timeAgo, uploadProblem } from "./format";
 
 function cite(marker: string): Citation {
   return { marker, documentId: "d", docTitle: "t", page: null, snippet: "s" };
@@ -122,4 +123,47 @@ test("shouldRetry", () => {
   expect(shouldRetry(0, new ApiError(503, ""))).toBe(true);
   expect(shouldRetry(2, new ApiError(503, ""))).toBe(false);
   expect(shouldRetry(0, new ApiError(403, ""))).toBe(false);
+});
+
+group("describeAudit", () => {
+  test.each([
+    [
+      "tenant.update",
+      null,
+      { status: { from: "active", to: "suspended" } },
+      "Suspended the organization",
+    ],
+    [
+      "tenant.update",
+      null,
+      { name: { from: "A", to: "B" } },
+      "Renamed the organization from “A” to “B”",
+    ],
+    [
+      "user.persona_change",
+      "a@b.co",
+      { from: "org_member", to: "org_admin" },
+      "Changed a@b.co from member to org admin",
+    ],
+    ["invitation.create", "a@b.co", { persona: "org_member" }, "Invited a@b.co as member"],
+    ["document.delete", "Leave policy", null, "Deleted the document “Leave policy”"],
+    ["something.new", null, null, "something.new"],
+  ])("%s", (action, target, details, sentence) => {
+    expect(describeAudit({ action, target, details })).toBe(sentence);
+  });
+});
+
+test("readLines survives lines and characters cut anywhere", async () => {
+  const bytes = new TextEncoder().encode('{"a":"caf\u00e9"}\n\n{"a":"2"}\n{"unfinished');
+  for (const size of [1, 2, 7, 1000]) {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < bytes.length; i += size) controller.enqueue(bytes.slice(i, i + size));
+        controller.close();
+      },
+    });
+    const lines = [];
+    for await (const line of readLines(stream)) lines.push(line);
+    expect(lines).toEqual([{ a: "caf\u00e9" }, { a: "2" }]);
+  }
 });

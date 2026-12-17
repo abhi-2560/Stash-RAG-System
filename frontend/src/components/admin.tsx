@@ -9,7 +9,7 @@ import { ConfirmDialog, useDialog } from "@/components/confirm-dialog";
 import { Stat } from "@/components/home";
 import { Card, Page, PageHeader, StatusBadge } from "@/components/page";
 import { OrgTabs } from "@/components/shell";
-import { ErrorText, Loading, LoadError, Message } from "@/components/states";
+import { DashboardLink, ErrorText, Loading, LoadError, Message } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -26,7 +26,7 @@ function SuperAdminOnly({ children }: { children: ReactNode }) {
   if (me.data.persona !== "super_admin") {
     return (
       <main>
-        <Message title="Only the super admin can open this page" />
+        <Message title="Only the super admin can open this page" action={<DashboardLink />} />
       </main>
     );
   }
@@ -126,7 +126,7 @@ function OrganizationList() {
   const tenants = useTenants();
   // "?new" comes from the dashboard's button.
   const [creating, setCreating] = useState(
-    () => typeof window !== "undefined" && window.location.search.includes("new"),
+    () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("new"),
   );
   if (tenants.error && !tenants.data) {
     return <LoadError error={tenants.error} retry={() => tenants.refetch()} />;
@@ -259,7 +259,7 @@ function Overview({ slug }: { slug: string }) {
   if (!tenant) {
     return (
       <main>
-        <Message title="This organization doesn't exist." />
+        <Message title="This organization doesn't exist." action={<DashboardLink />} />
       </main>
     );
   }

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.db.models import (
     EMBEDDING_DIMENSIONS,
     Chunk,
+    Conversation,
     Document,
     EvalDataset,
     EvalRun,
@@ -111,11 +112,26 @@ def test_query_and_eval_run_cannot_use_another_tenants_records(session: Session)
     add(session, run(data_a, index_a))
     assert_rejected(session, run(data_b, index_a), "eval_runs_tenant_id_dataset_id_fkey")
     assert_rejected(session, run(data_a, index_b), "eval_runs_tenant_id_index_version_id_fkey")
+    chat = add(session, Conversation(tenant_id=a.id, user_id=user.id, title="t"))
+    colleague = add(session, make_user(session, a, 2))
+    assert_rejected(
+        session,
+        Query(
+            tenant_id=a.id,
+            user_id=colleague.id,
+            conversation_id=chat.id,
+            question="?",
+            outcome="answered",
+            model="m",
+        ),
+        "queries_tenant_id_user_id_conversation_id_fkey",
+    )
     assert_rejected(
         session,
         Query(
             tenant_id=a.id,
             user_id=user.id,
+            conversation_id=chat.id,
             index_version_id=index_b.id,
             question="?",
             outcome="answered",
