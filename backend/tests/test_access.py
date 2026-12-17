@@ -35,6 +35,8 @@ def fill(path: str, slug: str = "a") -> str:
         "document_id": uuid4(),
         "user_id": uuid4(),
         "invitation_id": uuid4(),
+        "conversation_id": uuid4(),
+        "query_id": uuid4(),
     }
     return path.format(**values)
 

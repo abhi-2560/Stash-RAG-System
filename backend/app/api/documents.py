@@ -10,6 +10,7 @@ from app.documents import service as documents
 from app.documents.tasks import enqueue_ingestion
 from app.documents.uploads import MAX_UPLOAD_BYTES, InvalidUpload
 from app.providers.storage import Storage, get_storage
+from app.tenants import service as tenants
 
 NOT_FOUND = "This document doesn't exist."
 MEDIA_TYPES = {
@@ -132,6 +133,19 @@ def upload_document(
 def delete_document(
     document_id: UUID, tenant: CanWrite, session: DbSession, storage: Files
 ) -> None:
+    row = documents.get_document(session, tenant_id=tenant.tenant_id, document_id=document_id)
+    if row is None:
+        raise HTTPException(404, NOT_FOUND)
+    # Committed together with the deletion.
+    tenants.record_audit(
+        session,
+        actor_user_id=tenant.user_id,
+        tenant_id=tenant.tenant_id,
+        action="document.delete",
+        target_type="document",
+        target_id=str(document_id),
+        details={"title": row.title},
+    )
     if not documents.delete_document(
         session, storage, tenant_id=tenant.tenant_id, document_id=document_id
     ):

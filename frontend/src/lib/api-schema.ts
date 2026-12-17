@@ -125,6 +125,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tenants/{tenant_slug}/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Conversations
+         * @description Your own chats in this tenant, most recently used first.
+         */
+        get: operations["list_conversations_tenants__tenant_slug__conversations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_slug}/conversations/{conversation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Rename Conversation */
+        patch: operations["rename_conversation_tenants__tenant_slug__conversations__conversation_id__patch"];
+        trace?: never;
+    };
     "/tenants/{tenant_slug}/queries": {
         parameters: {
             query?: never;
@@ -134,8 +171,8 @@ export interface paths {
         };
         /**
          * List Queries
-         * @description Your own questions in this tenant, newest first. Nobody else's, even for a super
-         *     admin. For older ones, pass the ID of the last one as `before`.
+         * @description Your own questions in this tenant, newest first, from one chat or all of them. Nobody
+         *     else's, even for a super admin. For older ones, pass the ID of the last one as `before`.
          */
         get: operations["list_queries_tenants__tenant_slug__queries_get"];
         put?: never;
@@ -161,6 +198,49 @@ export interface paths {
          *     marker "S1".
          */
         post: operations["ask_tenants__tenant_slug__query_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_slug}/query/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask Streaming
+         * @description Like /query, but sends the answer while it is written: one JSON object per line, with
+         *     the type "search" (what is searched for), "text" (the next piece of the answer, and the
+         *     citations it introduces), and at the end "done" (the same as /query returns, and what
+         *     counts) or "error". Disconnecting stops it, and nothing is saved.
+         */
+        post: operations["ask_streaming_tenants__tenant_slug__query_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_slug}/queries/{query_id}/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Rate Answer
+         * @description Say whether an answer to your own question helped. Replaces what you said before.
+         */
+        put: operations["rate_answer_tenants__tenant_slug__queries__query_id__feedback_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -271,6 +351,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tenants/{tenant_slug}/insights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Summary
+         * @description How many questions were asked in the last `days` days, by how they ended.
+         */
+        get: operations["get_summary_tenants__tenant_slug__insights_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tenants/{tenant_slug}/insights/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Questions
+         * @description Everyone's questions, newest first. For older ones, pass the ID of the last one as
+         *     `before`.
+         */
+        get: operations["list_questions_tenants__tenant_slug__insights_questions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/summary": {
         parameters: {
             query?: never;
@@ -283,6 +404,27 @@ export interface paths {
          * @description Platform-wide counts for the super admin's dashboard. No tenant's content.
          */
         get: operations["get_summary_admin_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/audit-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Audit Log
+         * @description Newest first. Without a category, every change but not the super admin's visits. For
+         *     older entries, pass the ID of the last one as `before`.
+         */
+        get: operations["list_audit_log_admin_audit_log_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -410,6 +552,66 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AskedQuestionOut
+         * @description A question and who asked it, but not why it failed. The answer is included only if
+         *     the person marked it as not helpful, which tells them that their admins will see it.
+         */
+        AskedQuestionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Question */
+            question: string;
+            /** Searchquery */
+            searchQuery: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "answered" | "no_answer" | "error";
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Bysuperadmin */
+            bySuperAdmin: boolean;
+            /** Askername */
+            askerName: string | null;
+            /** Askeremail */
+            askerEmail: string | null;
+            /** Rating */
+            rating: (-1 | 1) | null;
+            /** Comment */
+            comment: string | null;
+            /** Answer */
+            answer: string | null;
+        };
+        /** AuditEntryOut */
+        AuditEntryOut: {
+            /** Id */
+            id: number;
+            /** Action */
+            action: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Actoremail */
+            actorEmail: string;
+            /** Tenantname */
+            tenantName: string | null;
+            /** Target */
+            target: string | null;
+            /** Details */
+            details: {
+                [key: string]: unknown;
+            } | null;
+        };
         /** Body_upload_document_tenants__tenant_slug__documents_post */
         Body_upload_document_tenants__tenant_slug__documents_post: {
             /**
@@ -440,6 +642,26 @@ export interface components {
             /** Snippet */
             snippet: string;
         };
+        /** ConversationIn */
+        ConversationIn: {
+            /** Title */
+            title: string;
+        };
+        /** ConversationOut */
+        ConversationOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+        };
         /** DocumentOut */
         DocumentOut: {
             /**
@@ -464,6 +686,13 @@ export interface components {
              * Format: date-time
              */
             createdAt: string;
+        };
+        /** FeedbackIn */
+        FeedbackIn: {
+            /** Rating */
+            rating: (-1 | 1) | null;
+            /** Comment */
+            comment?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -597,6 +826,13 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Conversationid
+             * Format: uuid
+             */
+            conversationId: string;
+            /** Searchquery */
+            searchQuery: string | null;
             /** Answer */
             answer: string;
             /** Answered */
@@ -605,6 +841,8 @@ export interface components {
             citations: components["schemas"]["CitationOut"][];
             /** Latencyms */
             latencyMs: number;
+            /** Rating */
+            rating: (-1 | 1) | null;
             /** Question */
             question: string;
             /**
@@ -617,6 +855,8 @@ export interface components {
         QueryIn: {
             /** Question */
             question: string;
+            /** Conversationid */
+            conversationId?: string | null;
         };
         /** QueryOut */
         QueryOut: {
@@ -625,6 +865,13 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Conversationid
+             * Format: uuid
+             */
+            conversationId: string;
+            /** Searchquery */
+            searchQuery: string | null;
             /** Answer */
             answer: string;
             /** Answered */
@@ -633,6 +880,8 @@ export interface components {
             citations: components["schemas"]["CitationOut"][];
             /** Latencyms */
             latencyMs: number;
+            /** Rating */
+            rating: (-1 | 1) | null;
         };
         /** StatusIn */
         StatusIn: {
@@ -641,17 +890,6 @@ export interface components {
              * @enum {string}
              */
             status: "active" | "disabled";
-        };
-        /** SummaryOut */
-        SummaryOut: {
-            /** Activetenants */
-            activeTenants: number;
-            /** Suspendedtenants */
-            suspendedTenants: number;
-            /** People */
-            people: number;
-            /** Documents */
-            documents: number;
         };
         /** TenantIn */
         TenantIn: {
@@ -717,6 +955,28 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** SummaryOut */
+        app__api__admin__SummaryOut: {
+            /** Activetenants */
+            activeTenants: number;
+            /** Suspendedtenants */
+            suspendedTenants: number;
+            /** People */
+            people: number;
+            /** Documents */
+            documents: number;
+        };
+        /** SummaryOut */
+        app__api__insights__SummaryOut: {
+            /** Answered */
+            answered: number;
+            /** Noanswer */
+            noAnswer: number;
+            /** Error */
+            error: number;
+            /** Nothelpful */
+            notHelpful: number;
         };
     };
     responses: never;
@@ -961,10 +1221,81 @@ export interface operations {
             };
         };
     };
+    list_conversations_tenants__tenant_slug__conversations_get: {
+        parameters: {
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_conversation_tenants__tenant_slug__conversations__conversation_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_queries_tenants__tenant_slug__queries_get: {
         parameters: {
             query?: {
                 before?: string | null;
+                conversationId?: string | null;
                 limit?: number;
             };
             header?: never;
@@ -1018,6 +1349,75 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["QueryOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_streaming_tenants__tenant_slug__query_stream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueryIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rate_answer_tenants__tenant_slug__queries__query_id__feedback_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                query_id: string;
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -1229,6 +1629,76 @@ export interface operations {
             };
         };
     };
+    get_summary_tenants__tenant_slug__insights_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path: {
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["app__api__insights__SummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_questions_tenants__tenant_slug__insights_questions_get: {
+        parameters: {
+            query?: {
+                days?: number;
+                outcome?: ("answered" | "no_answer" | "error") | null;
+                notHelpful?: boolean;
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                tenant_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskedQuestionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_summary_admin_summary_get: {
         parameters: {
             query?: never;
@@ -1244,7 +1714,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SummaryOut"];
+                    "application/json": components["schemas"]["app__api__admin__SummaryOut"];
+                };
+            };
+        };
+    };
+    list_audit_log_admin_audit_log_get: {
+        parameters: {
+            query?: {
+                category?: ("organizations" | "people" | "invitations" | "documents" | "visits") | null;
+                tenant?: string | null;
+                before?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEntryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

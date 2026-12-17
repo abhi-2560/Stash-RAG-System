@@ -1,12 +1,35 @@
 "use client";
 
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { unwrap, useApi, type Document } from "./api";
+import type { components } from "./api-schema";
+
+export type Conversation = components["schemas"]["ConversationOut"];
+
+/** Your own chats in an organization, most recently used first. */
+export function useConversations(slug: string) {
+  return useQuery(useConversationsQuery(slug));
+}
+
+export function useConversationsQuery(slug: string) {
+  const api = useApi();
+  return queryOptions({
+    queryKey: keys.conversations(slug),
+    queryFn: () =>
+      unwrap(
+        api.GET("/tenants/{tenant_slug}/conversations", {
+          params: { path: { tenant_slug: slug } },
+        }),
+      ),
+    staleTime: Infinity, // the page refreshes it after each answer
+  });
+}
 
 export const keys = {
   me: ["me"] as const,
   documents: (slug: string) => ["documents", slug] as const,
   history: (slug: string) => ["history", slug] as const,
+  conversations: (slug: string) => ["conversations", slug] as const,
   tenants: ["admin", "tenants"] as const,
   summary: ["admin", "summary"] as const,
   members: (slug: string) => ["members", slug] as const,
@@ -47,15 +70,20 @@ export const isWorking = (document: Document) =>
 
 const HISTORY_PAGE = 10;
 
-/** Your own earlier questions, newest first. */
-export function useHistory(slug: string) {
+/** Your own earlier questions, newest first: from one chat, or with no ID from all of them.
+ * With null, there is no chat yet and nothing to load. */
+export function useHistory(slug: string, conversationId?: string | null) {
   const api = useApi();
   return useInfiniteQuery({
-    queryKey: keys.history(slug),
+    queryKey: [...keys.history(slug), conversationId ?? "all"],
+    enabled: conversationId !== null,
     queryFn: ({ pageParam: before }) =>
       unwrap(
         api.GET("/tenants/{tenant_slug}/queries", {
-          params: { path: { tenant_slug: slug }, query: { limit: HISTORY_PAGE, before } },
+          params: {
+            path: { tenant_slug: slug },
+            query: { limit: HISTORY_PAGE, before, conversationId: conversationId ?? undefined },
+          },
         }),
       ),
     initialPageParam: undefined as string | undefined,

@@ -1,5 +1,6 @@
 """What the answer model is told. Change PROMPT_VERSION with any edit: evals record it."""
 
+import json
 import re
 from collections.abc import Sequence
 from typing import Any
@@ -68,3 +69,25 @@ def extract_citations(answer: str, source_count: int) -> tuple[str, list[int]]:
         return "".join(f"[S{n}]" for n in valid)
 
     return _MARKER_GROUP.sub(normalize, answer).strip(), cited
+
+
+# The start of a reply that follows SCHEMA, up to the last complete character of the answer.
+# One that says it can't answer, or puts the answer first, doesn't match.
+_UNFINISHED_REPLY = re.compile(
+    r'\s*\{\s*"answerable"\s*:\s*true\s*,\s*"answer"\s*:\s*'
+    r'"((?:[^"\\]|\\u[0-9a-fA-F]{4}|\\[^u])*)'
+)
+
+
+def cited_so_far(raw: str, source_count: int) -> tuple[str, list[int]]:
+    """The part of an unfinished JSON reply that is safe to show: everything up to its last
+    citation. An answer without any is discarded in the end, so nothing of it may be shown."""
+    match = _UNFINISHED_REPLY.match(raw)
+    if match is None:
+        return "", []
+    answer = json.loads(f'"{match[1]}"', strict=False)
+    end = 0
+    for marker in _MARKER_GROUP.finditer(answer):
+        if any(1 <= int(n) <= source_count for n in re.findall(r"\d+", marker[1])):
+            end = marker.end()
+    return extract_citations(answer[:end], source_count)

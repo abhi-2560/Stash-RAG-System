@@ -8,6 +8,7 @@ Permission = Literal[
     "documents:write",  # upload, retry, delete
     "members:manage",  # invite people, change personas
     "members:disable",  # disable and re-enable people
+    "insights:read",  # everyone's questions, and who asked them
 ]
 
 # Members use the knowledge base: they ask and read, and change nothing.
@@ -17,6 +18,7 @@ ORG_ADMIN: frozenset[Permission] = MEMBER | {
     "documents:write",
     "members:manage",
     "members:disable",
+    "insights:read",
 }
 
 PERSONA_PERMISSIONS: dict[str, frozenset[Permission]] = {

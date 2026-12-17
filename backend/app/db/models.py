@@ -18,6 +18,7 @@ from sqlalchemy import (
     Index,
     MetaData,
     Numeric,
+    SmallInteger,
     Text,
     UniqueConstraint,
     func,
@@ -304,10 +305,44 @@ class Chunk(Base):
     doc_type: Mapped[str]
 
 
+class Conversation(Base):
+    """One person's chat: questions that can follow on from each other."""
+
+    __tablename__ = "conversations"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "user_id", "id"),
+        CheckConstraint("length(title) BETWEEN 1 AND 200", name="conversations_title_check"),
+        Index(
+            "conversations_tenant_id_user_id_updated_at_idx",
+            "tenant_id",
+            "user_id",
+            text("updated_at DESC"),
+        ),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    title: Mapped[str]
+    created_at: Mapped[datetime] = created_now()
+    updated_at: Mapped[datetime] = updated_now()
+
+
 class Query(Base):
     __tablename__ = "queries"
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
+        # With user_id in the key, a question can't be in a colleague's conversation.
+        ForeignKeyConstraint(
+            ["tenant_id", "user_id", "conversation_id"],
+            ["conversations.tenant_id", "conversations.user_id", "conversations.id"],
+        ),
+        Index(
+            "queries_tenant_id_conversation_id_created_at_idx",
+            "tenant_id",
+            "conversation_id",
+            "created_at",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "index_version_id"],
             ["index_versions.tenant_id", "index_versions.id"],
@@ -334,8 +369,11 @@ class Query(Base):
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
     # May be the super admin's.
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    conversation_id: Mapped[UUID]
     index_version_id: Mapped[int | None]
     question: Mapped[str]
+    # What was searched for, when a follow-up had to be rewritten to make sense on its own.
+    search_query: Mapped[str | None]
     answer: Mapped[str | None]
     outcome: Mapped[str]
     error: Mapped[str | None]
@@ -347,6 +385,27 @@ class Query(Base):
     tokens_out: Mapped[int | None]
     cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 6))
     created_at: Mapped[datetime] = created_now()
+
+
+class QueryFeedback(Base):
+    """One rating per answer, by the person who asked."""
+
+    __tablename__ = "query_feedback"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "query_id"], ["queries.tenant_id", "queries.id"], ondelete="CASCADE"
+        ),
+        CheckConstraint("rating IN (-1, 1)", name="query_feedback_rating_check"),
+        CheckConstraint("length(comment) BETWEEN 1 AND 1000", name="query_feedback_comment_check"),
+    )
+
+    tenant_id: Mapped[UUID] = mapped_column(primary_key=True)
+    query_id: Mapped[UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    rating: Mapped[int] = mapped_column(SmallInteger)
+    comment: Mapped[str | None]
+    created_at: Mapped[datetime] = created_now()
+    updated_at: Mapped[datetime] = updated_now()
 
 
 # --- Evals ---

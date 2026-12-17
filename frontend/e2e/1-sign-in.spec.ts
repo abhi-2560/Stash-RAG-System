@@ -42,12 +42,17 @@ test("signing in with the form, then out", async ({ page }) => {
   await page.getByLabel("Email address").fill(email);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByLabel("Password", { exact: true }).fill(password);
-  // Clerk confirms new devices by email. This is the fixed code of +clerk_test addresses,
-  // accepted only once Clerk has "sent" it.
-  const sent = page.waitForResponse(/prepare_second_factor/);
+  // Clerk may confirm a new device by email, depending on its settings. This is the fixed code
+  // of +clerk_test addresses, accepted only once Clerk has "sent" it.
+  const sent = page.waitForResponse(/prepare_second_factor/).catch(() => null);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await sent;
-  await page.getByLabel("Enter verification code").pressSequentially("424242");
+  const code = page.getByLabel("Enter verification code");
+  const inside = page.getByRole("heading", { name: "You don't have access" });
+  await expect(code.or(inside)).toBeVisible();
+  if (await code.isVisible()) {
+    await sent;
+    await code.pressSequentially("424242");
+  }
   // Not invited yet: that happens in 2-roles.
   await expect(page.getByRole("heading", { name: "You don't have access" })).toBeVisible();
 

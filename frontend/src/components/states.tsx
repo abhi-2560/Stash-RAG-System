@@ -2,6 +2,7 @@
 
 import { LoaderCircle } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
@@ -14,17 +15,29 @@ export function Message({
   title,
   children,
   action,
+  as: Heading = "h1",
 }: {
   title: string;
   children?: ReactNode;
   action?: ReactNode;
+  /** "h2" when the page already has its own title above the message. */
+  as?: "h1" | "h2";
 }) {
   return (
     <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-4 py-20 text-center">
-      <h1 className="text-lg font-semibold text-balance">{title}</h1>
+      <Heading className="text-lg font-semibold text-balance">{title}</Heading>
       {children && <p className="text-muted-foreground text-pretty">{children}</p>}
       {action && <div className="mt-2">{action}</div>}
     </div>
+  );
+}
+
+/** The way out of a page that isn't for this person, or isn't there. */
+export function DashboardLink() {
+  return (
+    <Button asChild variant="outline">
+      <Link href="/start">Go to my dashboard</Link>
+    </Button>
   );
 }
 
