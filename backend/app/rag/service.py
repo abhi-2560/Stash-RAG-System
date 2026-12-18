@@ -5,6 +5,7 @@ import time
 from collections.abc import Generator, Sequence
 from dataclasses import asdict, dataclass
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -25,6 +26,8 @@ from app.rag.prompt import (
     extract_citations,
     plain_if_alone,
 )
+from app.usage import service as usage
+from app.usage.metering import MeteredLLM
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +214,8 @@ def ask_steps(
     model's work, and its errors, come after it.
 
     Saves the result, also when the model fails: then the question is saved as failed and the
-    error is raised. If the caller stops early, nothing is saved."""
+    error is raised. If the caller stops early, no question is saved. What the model was used
+    for is recorded in every case."""
     started = time.perf_counter()
     conversation_id = conversations.get_or_create(
         session,
@@ -228,6 +232,11 @@ def ask_steps(
     session.commit()
     yield Started()
 
+    llm = MeteredLLM(llm)
+
+    def spent() -> Decimal | None:
+        return usage.record(session, llm, tenant_id=tenant_id, kind="question")
+
     rewrite = followup.Rewrite(None)
     try:
         hits: list[Hit] = []
@@ -239,8 +248,14 @@ def ask_steps(
         answer = yield from answer_steps(
             llm, question=rewrite.question or question, hits=hits, model=model, stream=stream
         )
+    except GeneratorExit:  # stopped by the person, or they left
+        session.rollback()
+        spent()
+        session.commit()
+        raise
     except LLMError as exc:
         session.rollback()
+        spent()
         session.add(
             Query(
                 tenant_id=tenant_id,
@@ -272,6 +287,7 @@ def ask_steps(
         latency_ms=round((time.perf_counter() - started) * 1000),
         tokens_in=answer.tokens_in + rewrite.tokens_in,
         tokens_out=answer.tokens_out + rewrite.tokens_out,
+        cost_usd=spent(),
     )
     session.add(query)
     conversations.touch(session, conversation_id)

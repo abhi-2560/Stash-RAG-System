@@ -8,7 +8,7 @@ from conftest import FakeLLM, as_user
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from app.db.models import Chunk, Document, IndexVersion, Query
+from app.db.models import Chunk, Document, IndexVersion, Query, UsageEvent
 from app.documents import tasks
 from app.documents.indexes import ensure_active_index
 from app.documents.ingestion import ingest
@@ -552,3 +552,11 @@ def test_history_is_your_own_and_comes_in_pages(client, session, world, add) -> 
     assert history("owner").json() == []
     assert history("member_b").status_code == 403
     assert history(limit=0).status_code == 422
+
+
+def test_processing_a_document_records_what_it_used(session, client, llm, world, run_job):
+    upload(client)
+    run_job(jobs(session)[0])
+    (event,) = session.scalars(select(UsageEvent)).all()
+    assert (event.tenant_id, event.kind, event.estimated) == (world.a.id, "document", True)
+    assert event.tokens_in > 0 and event.cost_usd > 0

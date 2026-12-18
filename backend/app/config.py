@@ -25,6 +25,13 @@ class Settings(BaseSettings):
     # these only, and Clerk tokens issued to other sites are rejected. Invitation emails link
     # to the first one.
     frontend_origins: str = "http://localhost:3001"
+    # List prices in US dollars per million tokens, (input, output), for the usage report.
+    # From https://ai.google.dev/gemini-api/docs/pricing, read 2026-12-19. Output includes
+    # thinking. Set MODEL_PRICES to JSON to change them; past usage keeps its cost.
+    model_prices: dict[str, tuple[float, float]] = {
+        "gemini-3.5-flash-lite": (0.30, 2.50),
+        "gemini-embedding-001": (0.15, 0.0),
+    }
 
     @field_validator("database_url")
     @classmethod

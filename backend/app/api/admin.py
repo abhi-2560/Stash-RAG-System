@@ -5,7 +5,7 @@ org_admin and org_member, unknown fields are rejected, and tenants are suspended
 deleted.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -24,6 +24,7 @@ from app.api.schemas import ApiModel
 from app.auth.dependencies import DbSession, SuperAdmin, get_super_admin
 from app.db.models import Tenant
 from app.tenants import service as tenants
+from app.usage import service as usage
 
 # The router-level check also covers any route added later without a SuperAdmin argument.
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(get_super_admin)])
@@ -81,6 +82,51 @@ class SummaryOut(ApiModel):
 def get_summary(session: DbSession) -> SummaryOut:
     """Platform-wide counts for the super admin's dashboard. No tenant's content."""
     return SummaryOut(**tenants.platform_counts(session))
+
+
+# --- Usage ---
+
+
+class TenantUsageOut(ApiModel):
+    tenant_id: UUID
+    slug: str
+    name: str
+    status: TenantStatus
+    # As they are now.
+    people: int
+    documents: int
+    storage_bytes: int
+    # In the month asked for.
+    questions: int
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float
+    # Some use was of a model without a price, so cost_usd is too low.
+    unpriced: bool
+
+
+class UsageOut(ApiModel):
+    month: str
+    tenants: list[TenantUsageOut]
+
+
+@router.get("/usage")
+def get_usage(
+    session: DbSession,
+    month: Annotated[str | None, Query(pattern=r"^20\d\d-(0[1-9]|1[0-2])$")] = None,
+) -> UsageOut:
+    """Each organization's size, and what its use of the model cost in one month (UTC; this
+    month if none is given). Costs are list prices: a free tier charges less."""
+    start = (
+        datetime.strptime(month, "%Y-%m").replace(tzinfo=UTC)
+        if month
+        else datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    )
+    stop = (start + timedelta(days=32)).replace(day=1)
+    return UsageOut(
+        month=start.strftime("%Y-%m"),
+        tenants=[TenantUsageOut(**row) for row in usage.by_tenant(session, start=start, stop=stop)],
+    )
 
 
 # --- Audit log ---

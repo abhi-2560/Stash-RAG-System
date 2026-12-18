@@ -19,13 +19,14 @@ from app.db.models import (
     IndexVersion,
     Query,
     QueryFeedback,
+    UsageEvent,
 )
 from app.db.session import APP_ROLE, create_app_engine
 from app.db.tenancy import scope_to_tenant
 from app.documents.indexes import ensure_active_index
 from app.providers.vector_store import PgVectorStore
 
-CONTENT = [Document, Chunk, Conversation, Query, QueryFeedback, IndexVersion]
+CONTENT = [Document, Chunk, Conversation, Query, QueryFeedback, IndexVersion, UsageEvent]
 VECTOR = [0.1] * 1024
 
 
@@ -54,6 +55,9 @@ def data(session: Session, world) -> SimpleNamespace:
         session.add_all(
             [
                 QueryFeedback(tenant_id=tenant.id, query_id=query.id, user_id=user.id, rating=1),
+                UsageEvent(
+                    tenant_id=tenant.id, kind="question", model="m", tokens_in=1, tokens_out=1
+                ),
                 Chunk(
                     tenant_id=tenant.id,
                     document_id=document.id,
@@ -161,6 +165,8 @@ def test_a_session_cant_change_tenant(as_app: Session, data) -> None:
         "DELETE FROM audit_log",
         "DELETE FROM users",
         "DELETE FROM tenants",
+        "UPDATE usage_events SET cost_usd = 0",
+        "DELETE FROM usage_events",
         "SELECT * FROM eval_runs",
         "SELECT * FROM llm_cache",
         "DROP TABLE documents",
