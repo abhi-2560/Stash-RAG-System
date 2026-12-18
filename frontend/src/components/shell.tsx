@@ -4,6 +4,7 @@ import { SignOutButton, UserButton } from "@clerk/nextjs";
 import {
   BarChart3,
   Building2,
+  CircleDollarSign,
   FileText,
   History,
   House,
@@ -40,6 +41,7 @@ function itemsFor(me: Me): Item[] {
         icon: Building2,
         active: (path) => path.startsWith("/admin/organizations") || path.startsWith("/t/"),
       },
+      { href: "/admin/usage", label: "Usage", icon: CircleDollarSign, active: at("/admin/usage") },
       {
         href: "/admin/audit-log",
         label: "Audit log",

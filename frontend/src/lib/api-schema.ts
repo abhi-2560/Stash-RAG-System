@@ -412,6 +412,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Usage
+         * @description Each organization's size, and what its use of the model cost in one month (UTC; this
+         *     month if none is given). Costs are list prices: a free tier charges less.
+         */
+        get: operations["get_usage_admin_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/audit-log": {
         parameters: {
             query?: never;
@@ -973,6 +994,46 @@ export interface components {
              * @enum {string}
              */
             status: "active" | "suspended";
+        };
+        /** TenantUsageOut */
+        TenantUsageOut: {
+            /**
+             * Tenantid
+             * Format: uuid
+             */
+            tenantId: string;
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "suspended";
+            /** People */
+            people: number;
+            /** Documents */
+            documents: number;
+            /** Storagebytes */
+            storageBytes: number;
+            /** Questions */
+            questions: number;
+            /** Tokensin */
+            tokensIn: number;
+            /** Tokensout */
+            tokensOut: number;
+            /** Costusd */
+            costUsd: number;
+            /** Unpriced */
+            unpriced: boolean;
+        };
+        /** UsageOut */
+        UsageOut: {
+            /** Month */
+            month: string;
+            /** Tenants */
+            tenants: components["schemas"]["TenantUsageOut"][];
         };
         /** ValidationError */
         ValidationError: {
@@ -1746,6 +1807,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["app__api__admin__SummaryOut"];
+                };
+            };
+        };
+    };
+    get_usage_admin_usage_get: {
+        parameters: {
+            query?: {
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

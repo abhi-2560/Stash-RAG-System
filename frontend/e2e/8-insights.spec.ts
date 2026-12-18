@@ -101,6 +101,20 @@ test("the super admin reads the audit log", async ({ browser }) => {
   await expect(events.or(owner.getByText("Nothing here yet."))).not.toContainText("operations”");
 });
 
+test("the super admin sees what each organization used", async ({ browser }) => {
+  const owner = await open(browser, "owner", "/admin");
+  await owner.getByRole("link", { name: "Usage", exact: true }).click();
+  await expect(owner).toHaveURL("/admin/usage");
+  const acme = owner.getByRole("row").filter({ hasText: "Acme Ünited!" });
+  // It has asked questions and processed documents, so something was spent.
+  await expect(acme.getByRole("cell").last()).toContainText("$");
+  await expect(acme.getByRole("cell").nth(3)).not.toHaveText("0");
+  await expect(owner.getByText("On the free tier you are not charged")).toBeVisible();
+
+  const admin = await open(browser, "orgAdmin", "/admin/usage");
+  await expect(admin.getByText("Only the super admin can open this page")).toBeVisible();
+});
+
 test("only the super admin can open the audit log", async ({ browser }) => {
   const page = await open(browser, "orgAdmin", "/admin/audit-log");
   await expect(page.getByText("Only the super admin can open this page")).toBeVisible();

@@ -14,6 +14,8 @@ from app.documents.service import delete_replaced, get_document
 from app.providers.llm import LLMClient
 from app.providers.storage import Storage, document_dir
 from app.providers.vector_store import NewChunk, PgVectorStore
+from app.usage import service as usage
+from app.usage.metering import MeteredLLM
 
 logger = logging.getLogger(__name__)
 
@@ -37,15 +39,30 @@ def ingest(
     title, doc_type, storage_path = document.title, document.doc_type, document.storage_path
     session.commit()
 
+    llm = MeteredLLM(llm)
+
+    def spent() -> None:
+        usage.record(session, llm, tenant_id=tenant_id, kind="document")
+
     parsed_path = f"{document_dir(tenant_id, document_id)}/parsed.json"
     parsed = load_parsed(storage, parsed_path)
     if parsed is None:
         parsed = parse(storage.read(storage_path), doc_type)
         storage.write(parsed_path, parsed.to_json())
 
-    chunks = chunk_and_embed(
-        llm, parsed, title=title, chunk_size=chunk_size, overlap=overlap, embed_model=embed_model
-    )
+    try:
+        chunks = chunk_and_embed(
+            llm,
+            parsed,
+            title=title,
+            chunk_size=chunk_size,
+            overlap=overlap,
+            embed_model=embed_model,
+        )
+    except Exception:
+        spent()  # for the requests that did go through
+        session.commit()
+        raise
 
     # Locked, so the document can't be deleted between this check and the commit.
     document = session.scalar(
@@ -53,7 +70,9 @@ def ingest(
         .where(Document.tenant_id == tenant_id, Document.id == document_id)
         .with_for_update()
     )
+    spent()
     if document is None:
+        session.commit()
         storage.delete_dir(document_dir(tenant_id, document_id))
         return
     PgVectorStore(session).replace_document(

@@ -7,7 +7,17 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { readLines } from "./ask";
 import { citationMarkers, plainPassage, repairTables } from "./citations";
-import { describeAudit, count, slugify, timeAgo, uploadProblem } from "./format";
+import {
+  fileSize,
+  monthName,
+  recentMonths,
+  usd,
+  describeAudit,
+  count,
+  slugify,
+  timeAgo,
+  uploadProblem,
+} from "./format";
 
 function cite(marker: string): Citation {
   return { marker, documentId: "d", docTitle: "t", page: null, snippet: "s" };
@@ -182,4 +192,25 @@ test.each([
   expect(html).toMatch(/^<p><strong>[^*]+<\/strong> \[S\d\]<\/p>/);
   expect(html).toContain("<li>");
   expect(html).not.toContain("**");
+});
+
+test("usage formats", () => {
+  expect([usd(0), usd(0.0004), usd(1.239), usd(1234.5)]).toEqual([
+    "$0.00",
+    "<$0.01",
+    "$1.24",
+    "$1,234.50",
+  ]);
+  expect([fileSize(0), fileSize(1023), fileSize(1536), fileSize(25 * 1024 * 1024)]).toEqual([
+    "0 B",
+    "1023 B",
+    "1.5 KB",
+    "25 MB",
+  ]);
+  expect(recentMonths(3, new Date("2027-01-31T23:00:00Z"))).toEqual([
+    "2027-01",
+    "2026-12",
+    "2026-11",
+  ]);
+  expect(monthName("2026-03")).toBe("March 2026");
 });

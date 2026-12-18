@@ -42,6 +42,7 @@ erDiagram
     tenants ||--o{ documents : ""
     tenants ||--o{ index_versions : ""
     tenants ||--o{ queries : ""
+    tenants ||--o{ usage_events : ""
     users ||--o{ invitations : "invited_by"
     users ||--o{ documents : "uploaded_by"
     users ||--o{ queries : "asked"
@@ -57,7 +58,7 @@ erDiagram
 |---|---|
 | Access | `tenants`, `users`, `invitations`, `audit_log` |
 | Knowledge base | `documents`, `index_versions`, `chunks` |
-| Usage | `conversations`, `queries`, `query_feedback` |
+| Usage | `conversations`, `queries`, `query_feedback`, `usage_events` |
 | Evals (super admin) | `eval_datasets`, `eval_questions`, `eval_runs`, `eval_results`, `llm_cache` |
 
 ## Access
@@ -314,6 +315,26 @@ Whether an answer helped, from the person who asked. One per answer; added in mi
 | `comment` | text | NULL, 1–1000 characters |
 | `created_at`, `updated_at` | timestamptz | NOT NULL |
 
+### `usage_events`
+
+The ledger of what each tenant's use of the model cost. Added in migration `0007`. Rows are only ever added: the application's role can't update or delete them, so deleting a document or a chat doesn't lower what was used.
+
+| Column | Type | Constraints |
+|---|---|---|
+| `id` | bigint | PK, identity |
+| `tenant_id` | uuid | NOT NULL, FK → `tenants.id` |
+| `kind` | text | NOT NULL, `CHECK (kind IN ('question', 'document'))` |
+| `model` | text | NOT NULL |
+| `tokens_in`, `tokens_out` | int | NOT NULL |
+| `estimated` | bool | NOT NULL, DEFAULT false: the tokens were worked out from the text because the model didn't report them (embeddings, stopped streams) |
+| `cost_usd` | numeric(12,8) | NULL when the model has no price in `MODEL_PRICES` |
+| `created_at` | timestamptz | NOT NULL |
+
+Indexes:
+- `(tenant_id, created_at)`
+
+The super admin's report comes from `usage_by_tenant(start, stop)`, a `SECURITY DEFINER` function that returns counts and no content. There are no limits or quotas.
+
 ## Evals
 
 Super admin only. These tables are carried over unchanged from the current models (`backend/app/db/models.py`); they are already scoped by tenant:
@@ -353,7 +374,7 @@ In one transaction: check that the caller is an `org_admin` of the same tenant, 
 1. `tenant_id` on every row that belongs to a tenant.
 2. Composite foreign keys, so no row can point into another tenant.
 3. Every tenant route resolves the tenant through `require_tenant()` and filters by `tenant_id`.
-4. **Row-level security** (migration `0006`). The API and the worker run as the role `raglab_app`, and `scope_to_tenant()` sets `app.tenant_id` for each request or job. Policies on `documents`, `chunks`, `conversations`, `queries`, `query_feedback` and `index_versions` show that role only that tenant's rows, and none if no tenant is set. `users`, `invitations` and `audit_log` have no policy: they are read before the tenant is known.
+4. **Row-level security** (migration `0006`). The API and the worker run as the role `raglab_app`, and `scope_to_tenant()` sets `app.tenant_id` for each request or job. Policies on `documents`, `chunks`, `conversations`, `queries`, `query_feedback`, `index_versions` and `usage_events` show that role only that tenant's rows, and none if no tenant is set. `users`, `invitations` and `audit_log` have no policy: they are read before the tenant is known.
 
 ## Changes from the current schema
 

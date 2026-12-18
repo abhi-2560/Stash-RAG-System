@@ -413,6 +413,27 @@ class QueryFeedback(Base):
     updated_at: Mapped[datetime] = updated_now()
 
 
+class UsageEvent(Base):
+    """What one question or one document's processing used of one model. Only added to."""
+
+    __tablename__ = "usage_events"
+    __table_args__ = (
+        CheckConstraint(one_of("kind", ("question", "document")), name="usage_events_kind_check"),
+        Index("usage_events_tenant_id_created_at_idx", "tenant_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
+    kind: Mapped[str]
+    model: Mapped[str]
+    tokens_in: Mapped[int]
+    tokens_out: Mapped[int]
+    # Counted from the length of the text, where the provider reports nothing.
+    estimated: Mapped[bool] = mapped_column(server_default=text("false"))
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 8))
+    created_at: Mapped[datetime] = created_now()
+
+
 # --- Evals ---
 
 

@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import pytest
 from alembic import command
 from conftest import TEST_DB, alembic_config, recreate_database
@@ -81,3 +83,37 @@ def test_questions_from_before_conversations_each_get_their_own(fresh_url: str) 
         ("How long are backups kept?", "How long are backups kept?", True, True),
         ("Who approves leave?", "Who approves leave?", True, True),
     ]
+
+
+def test_past_use_is_filled_into_the_ledger(fresh_url: str) -> None:
+    config = alembic_config(fresh_url)
+    command.upgrade(config, "0006")
+    engine = create_engine(sqlalchemy_url(fresh_url))
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                WITH t AS (INSERT INTO tenants (slug, name) VALUES ('a', 'A') RETURNING id),
+                u AS (
+                  INSERT INTO users (clerk_user_id, tenant_id, persona, email)
+                  SELECT 'user_1', id, 'org_member', 'a@example.com' FROM t
+                  RETURNING id, tenant_id
+                ),
+                c AS (
+                  INSERT INTO conversations (tenant_id, user_id, title)
+                  SELECT tenant_id, id, 't' FROM u RETURNING id, tenant_id, user_id
+                )
+                INSERT INTO queries (tenant_id, user_id, conversation_id, question, outcome,
+                                     model, tokens_in, tokens_out)
+                SELECT tenant_id, user_id, id, '?', 'answered', 'gemini-3.5-flash-lite',
+                       1000000, 100000 FROM c
+                """
+            )
+        )
+    command.upgrade(config, "head")
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT kind, tokens_in, tokens_out, cost_usd, estimated FROM usage_events")
+        ).all()
+    engine.dispose()
+    assert rows == [("question", 1000000, 100000, Decimal("0.55"), False)]

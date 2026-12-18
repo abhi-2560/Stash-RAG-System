@@ -110,6 +110,7 @@ Facts read from vendor pages on 2026-12-13:
 - Record super admin actions inside a tenant in `audit_log`.
 - Invite only. The first sign-in creates the `users` row from an open invitation for the person's verified Clerk email. Without one, they get a 403 and no row. Tenants and users are never deleted: tenants are suspended, users disabled.
 - **Row-level security.** The API and worker connect with `DATABASE_URL` and immediately `SET ROLE raglab_app` (`app/db/session.py`). They see tenant content only after `scope_to_tenant()`, which `require_tenant()` and the ingestion job call. Seed, migrations and evals run as the owner and bypass it. A new table with tenant content needs a grant and a policy (see migration `0006`; `tests/test_rls.py` fails otherwise). API tests in pytest run as the restricted role too.
+- **Usage and cost.** Every model call a question or a document makes goes through `MeteredLLM` (`app/usage/metering.py`) and ends up in `usage_events` (migration `0007`), including failed and stopped ones. A new feature that calls the model for a tenant must do the same. Prices are list prices in `MODEL_PRICES` (`app/config.py`). The super admin reads it at `/admin/usage` (`GET /admin/usage?month=YYYY-MM`, UTC months). View only: no limits.
 - **Invitations must not reveal who is on the platform.** Anything an org admin can observe (status code, message, list, whether Clerk is called) is the same for an unknown email and for one known to another tenant. `tests/test_invitation_privacy.py`.
 - Routes check permissions, not personas (`backend/app/auth/permissions.py`):
 
@@ -189,7 +190,7 @@ rag-lab/                 # contents go in this root directory
 | `backend/migrations/sql/procrastinate_3.12.0.sql` | Unmodified copy from the Procrastinate package |
 | `backend/app/config.py` | `Settings` (all processes), `ClerkSettings` (API), `GeminiSettings` (API and worker) |
 | `backend/app/db/models.py`, `session.py` | SQLAlchemy models, engine, `get_session` dependency |
-| `backend/app/main.py`, `api/` | FastAPI app and routes: `health`, `me`, `documents`, `query`, `members` (an org admin's people, shared with `admin`), `insights`, `admin` (including the audit log); `limits.py` caps request size |
+| `backend/app/main.py`, `api/` | FastAPI app and routes: `health`, `me`, `documents`, `query`, `members` (an org admin's people, shared with `admin`), `insights`, `admin` (including usage and the audit log); `limits.py` caps request size |
 | `backend/app/auth/clerk.py` | Session token checks and the Clerk user lookup |
 | `backend/app/auth/permissions.py` | Persona-to-permission map |
 | `backend/app/auth/dependencies.py` | `CurrentUser`, `SuperAdmin`, `require_tenant(permission)` |
@@ -216,7 +217,7 @@ rag-lab/                 # contents go in this root directory
 | `backend/app/worker.py` | Procrastinate app; restarts jobs of dead workers, removes old jobs |
 | `backend/app/seed.py` | Default tenant and super admin |
 | `backend/app/openapi.py` | Prints the API description for `pnpm gen:api` |
-| `frontend/src/app/` | Routes: `/` (public landing page), `/sign-in`, `/sign-up` (form only with an invitation link), `/start` (sends each role to its dashboard), `/t/[slug]/home`, `/t/[slug]/chat`, `/t/[slug]/documents`, `/t/[slug]/members` and `/t/[slug]/insights` (org admins and super admin), `/admin/audit-log` (super admin), `/admin` (super admin dashboard), `/admin/organizations`, `/admin/organizations/[slug]` |
+| `frontend/src/app/` | Routes: `/` (public landing page), `/sign-in`, `/sign-up` (form only with an invitation link), `/start` (sends each role to its dashboard), `/t/[slug]/home`, `/t/[slug]/chat`, `/t/[slug]/documents`, `/t/[slug]/members` and `/t/[slug]/insights` (org admins and super admin), `/admin/audit-log` and `/admin/usage` (super admin), `/admin` (super admin dashboard), `/admin/organizations`, `/admin/organizations/[slug]` |
 | `frontend/src/components/shell.tsx`, `page.tsx` | The app layout (role-based sidebar, no-access screens, super admin's organization tabs) and the shared page header, card, and status badge. New pages use these |
 | `frontend/src/components/` | The pages' contents, the header, and shadcn/ui in `ui/` |
 | `frontend/src/lib/` | API client, queries, citation markers, formatting, and their tests |

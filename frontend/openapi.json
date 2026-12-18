@@ -1354,6 +1354,62 @@
         ]
       }
     },
+    "/admin/usage": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get Usage",
+        "description": "Each organization's size, and what its use of the model cost in one month (UTC; this\nmonth if none is given). Costs are list prices: a free tier charges less.",
+        "operationId": "get_usage_admin_usage_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^20\\d\\d-(0[1-9]|1[0-2])$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/audit-log": {
       "get": {
         "tags": [
@@ -2924,6 +2980,102 @@
           "status"
         ],
         "title": "TenantRef"
+      },
+      "TenantUsageOut": {
+        "properties": {
+          "tenantId": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Tenantid"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended"
+            ],
+            "title": "Status"
+          },
+          "people": {
+            "type": "integer",
+            "title": "People"
+          },
+          "documents": {
+            "type": "integer",
+            "title": "Documents"
+          },
+          "storageBytes": {
+            "type": "integer",
+            "title": "Storagebytes"
+          },
+          "questions": {
+            "type": "integer",
+            "title": "Questions"
+          },
+          "tokensIn": {
+            "type": "integer",
+            "title": "Tokensin"
+          },
+          "tokensOut": {
+            "type": "integer",
+            "title": "Tokensout"
+          },
+          "costUsd": {
+            "type": "number",
+            "title": "Costusd"
+          },
+          "unpriced": {
+            "type": "boolean",
+            "title": "Unpriced"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tenantId",
+          "slug",
+          "name",
+          "status",
+          "people",
+          "documents",
+          "storageBytes",
+          "questions",
+          "tokensIn",
+          "tokensOut",
+          "costUsd",
+          "unpriced"
+        ],
+        "title": "TenantUsageOut"
+      },
+      "UsageOut": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "tenants": {
+            "items": {
+              "$ref": "#/components/schemas/TenantUsageOut"
+            },
+            "type": "array",
+            "title": "Tenants"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "month",
+          "tenants"
+        ],
+        "title": "UsageOut"
       },
       "ValidationError": {
         "properties": {
