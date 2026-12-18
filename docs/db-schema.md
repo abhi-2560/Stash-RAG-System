@@ -134,11 +134,13 @@ Rules (enforced in the service layer):
 | `created_at`, `updated_at` | timestamptz | NOT NULL |
 
 Indexes:
-- `UNIQUE (email) WHERE status = 'pending'`: one open invitation per person. A person can join only one tenant, so this is global, not per tenant.
+- `UNIQUE (tenant_id, email) WHERE status = 'pending'`: one open invitation per person *per tenant*. It is deliberately not unique across tenants: that would tell an org admin that another organization had invited the same person.
+- `(email) WHERE status = 'pending'`: the lookup at first sign-in
 - `(tenant_id, created_at DESC)`: the tenant's invitation list
 
 Rules:
-- Inviting an email that already has a `users` row is refused (*This person already has an account*).
+- An org admin is told only about their own tenant (*already a member*, *already has an open invitation*). An invitation for someone known elsewhere is saved and answered like any other; if they already have an account, it can never be accepted. The super admin is told *This person already has an account*.
+- If several tenants have invited one person, the invitation that was emailed wins, then the oldest.
 - **Resending** revokes the old invitation and creates a new one. **Expiry** is applied when the row is read, and the status is updated when it's next touched.
 - No token is stored. Accepting matches the **verified** primary email that Clerk returns.
 
@@ -351,7 +353,7 @@ In one transaction: check that the caller is an `org_admin` of the same tenant, 
 1. `tenant_id` on every row that belongs to a tenant.
 2. Composite foreign keys, so no row can point into another tenant.
 3. Every tenant route resolves the tenant through `require_tenant()` and filters by `tenant_id`.
-4. **Later:** Postgres row-level security as a second line of defence.
+4. **Row-level security** (migration `0006`). The API and the worker run as the role `raglab_app`, and `scope_to_tenant()` sets `app.tenant_id` for each request or job. Policies on `documents`, `chunks`, `conversations`, `queries`, `query_feedback` and `index_versions` show that role only that tenant's rows, and none if no tenant is set. `users`, `invitations` and `audit_log` have no policy: they are read before the tenant is known.
 
 ## Changes from the current schema
 

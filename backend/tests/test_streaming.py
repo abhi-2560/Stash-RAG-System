@@ -11,7 +11,7 @@ from test_followups import searchable  # noqa: F401
 from app.api.query import closing
 from app.db.models import Query
 from app.providers.llm import LLMError, LLMUnavailable
-from app.rag.prompt import cited_so_far
+from app.rag.prompt import cited_so_far, plain_if_alone
 from app.rag.service import NO_ANSWER
 
 LONG = (
@@ -181,3 +181,50 @@ def test_an_answer_that_breaks_off_is_fetched_again(client, session, world, sear
     assert events[-1]["type"] == "done"
     assert events[-1]["answer"]["answer"].endswith("caf\u00e9.")
     assert session.scalars(select(Query.outcome)).all() == ["answered"]
+
+
+# --- Bold lead, then details ---
+
+BOLD = (
+    "**Monday to Saturday, 9:30 am to 6:00 pm.** [S1]\n\n"
+    "- Be at your seat by 9:30 [S2]\n- Flexi-entry twice a month [S2]"
+)
+
+
+def test_text_is_never_shown_inside_unfinished_bold() -> None:
+    reply = raw("**Mon to Sat, 9:30 to 6:00 [S1]**\n\n- Be at your seat by 9:30 [S2]")
+    seen = [cited_so_far(reply[:end], 2)[0] for end in range(len(reply) + 1)]
+    assert all(text.count("**") % 2 == 0 for text in seen)
+    # Nothing at all until the details, because a marker inside bold can't be shown.
+    assert {t for t in seen if t} == {
+        "**Mon to Sat, 9:30 to 6:00** [S1]\n\n- Be at your seat by 9:30 [S2]"
+    }
+
+
+def test_a_well_formed_lead_is_shown_as_soon_as_it_has_its_source() -> None:
+    reply = raw(BOLD)
+    seen = {cited_so_far(reply[:end], 2)[0] for end in range(len(reply) + 1)}
+    final = cited_so_far(reply, 2)[0]
+    assert "**Monday to Saturday, 9:30 am to 6:00 pm.** [S1]" in seen
+    assert all(final.startswith(text) for text in seen)
+
+
+@pytest.mark.parametrize(
+    ("answer", "shown"),
+    [
+        ("**Just this.** [S1]", "Just this. [S1]"),
+        ("**Just this.** [S1][S2]", "Just this. [S1][S2]"),
+        ("**Lead** [S1]\n- Detail [S1]", "**Lead** [S1]\n- Detail [S1]"),
+        ("Plain [S1]", "Plain [S1]"),
+        ("**Two** and **bold** [S1]", "**Two** and **bold** [S1]"),
+    ],
+)
+def test_a_bold_sentence_with_nothing_after_it_is_made_plain(answer, shown) -> None:
+    assert plain_if_alone(answer) == shown
+
+
+def test_the_final_answer_of_a_lone_bold_sentence_is_plain(client, world, searchable):  # noqa: F811
+    searchable.reply = {"answerable": True, "answer": "**24 days a year.** [S1]"}
+    events = stream(client)
+    assert shown(events) == "**24 days a year.** [S1]"  # what arrived while it was written
+    assert events[-1]["answer"]["answer"] == "24 days a year. [S1]"

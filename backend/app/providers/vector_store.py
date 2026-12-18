@@ -66,12 +66,9 @@ class PgVectorStore:
         self._session = session
 
     def create_index(self, index_version_id: int) -> None:
-        version = int(index_version_id)  # DDL can't take bound parameters
+        # A function from migration 0006: the app's role can't create indexes itself.
         self._session.execute(
-            text(
-                f"CREATE INDEX chunks_hnsw_v{version} ON chunks "
-                f"USING hnsw (embedding vector_cosine_ops) WHERE index_version_id = {version}"
-            )
+            text("SELECT create_chunk_index(:version)"), {"version": int(index_version_id)}
         )
 
     def drop_index(self, index_version_id: int) -> None:

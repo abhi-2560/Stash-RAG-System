@@ -16,7 +16,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { unwrap, useApi, type Invitation, type Member, type Persona } from "@/lib/api";
+import { unwrap, useApi, type OrgInvitation, type Member, type Persona } from "@/lib/api";
 import { timeAgo } from "@/lib/format";
 import { keys, useInvitations, useMe, useMembers, type PeopleScope } from "@/lib/queries";
 
@@ -59,7 +59,7 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
   const api = useApi();
   const queries = useQueryClient();
   const invitations = useInvitations(scope);
-  const toCancel = useDialog<Invitation>();
+  const toCancel = useDialog<OrgInvitation>();
   const [email, setEmail] = useState("");
   const [persona, setPersona] = useState<Persona>("org_member");
   const refresh = () => queries.invalidateQueries({ queryKey: keys.invitations(scope.slug) });
@@ -79,7 +79,9 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
       await refresh();
     },
   });
-  const sent = invite.data;
+  // Only the super admin is told whether an email went out.
+  const sent: (OrgInvitation & { emailed?: boolean; emailProblem?: string | null }) | undefined =
+    invite.data;
 
   async function revoke(id: string) {
     const params = { path: { ...path, invitation_id: id } };
@@ -122,9 +124,11 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
         {/* Always present: screen readers only announce changes to a region they already know. */}
         <p role="status" className={sent ? "mt-4 text-sm" : undefined}>
           {sent &&
-            (sent.emailed
-              ? `Invitation email sent to ${sent.email}.`
-              : `No email was sent to ${sent.email}: ${sent.emailProblem ?? "Clerk refused it."} If they already have an account, signing in with this email is enough to join.`)}
+            (sent.emailed === undefined
+              ? `${sent.email} is invited. If no email reaches them in a few minutes, check the address and ask them to try logging in with it.`
+              : sent.emailed
+                ? `Invitation email sent to ${sent.email}.`
+                : `No email was sent to ${sent.email}: ${sent.emailProblem ?? "Clerk refused it."} If they already have an account, signing in with this email is enough to join.`)}
         </p>
       </div>
       {invite.error && <ErrorText error={invite.error} />}
@@ -138,7 +142,10 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
               </span>
               <span className="text-muted-foreground text-sm">
                 {PERSONAS[invitation.persona]}
-                {!invitation.expired && !invitation.emailed && " · not emailed"}
+                {"emailed" in invitation &&
+                  !invitation.expired &&
+                  !invitation.emailed &&
+                  " · not emailed"}
               </span>
               <StatusBadge status={invitation.expired ? "expired" : "invited"} />
               <Button
@@ -156,11 +163,7 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
       <ConfirmDialog
         open={toCancel.open}
         title={`Cancel the invitation for ${toCancel.item?.email}?`}
-        description={
-          toCancel.item?.emailed
-            ? "The link in their email will stop working. You can invite them again later."
-            : "They won't be able to join with this email. You can invite them again later."
-        }
+        description="They won't be able to join with this invitation, and any link we emailed them for it will stop working. You can invite them again later."
         confirm="Cancel invitation"
         cancel="Keep invitation"
         action={() => revoke(toCancel.item!.id)}

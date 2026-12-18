@@ -222,6 +222,21 @@ test("the org admin disables a member, who is shut out at once, and enables them
   await expect(dialog(admin)).toBeHidden();
   await expect(admin.getByRole("combobox", { name: `Role of ${self}` })).toHaveText("Org admin");
 
+  // Inviting someone who is already on the platform, outside this organization, looks like
+  // inviting anyone else.
+  const outsider = testUser("owner").email;
+  await admin.getByLabel("Email to invite").fill(outsider);
+  await admin.getByRole("button", { name: "Invite", exact: true }).click();
+  await expect(admin.getByText(`${outsider} is invited.`)).toBeVisible();
+  const invited = admin.getByRole("listitem").filter({ hasText: outsider });
+  await expect(invited).toContainText("Invited");
+  await expect(admin.getByText(/already has an account|not emailed|No email was sent/)).toHaveCount(
+    0,
+  );
+  await admin.getByRole("button", { name: `Cancel the invitation for ${outsider}` }).click();
+  await dialog(admin).getByRole("button", { name: "Cancel invitation" }).click();
+  await expect(invited).toHaveCount(0);
+
   await admin.getByRole("button", { name: `Disable ${email}` }).click();
   await dialog(admin).getByRole("button", { name: "Disable" }).click();
   await expect(admin.getByRole("button", { name: `Enable ${email}` })).toBeVisible();

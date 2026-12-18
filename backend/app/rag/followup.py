@@ -63,7 +63,7 @@ def build_prompt(turns: Sequence[Turn], message: str) -> str:
 
     chat = "\n".join(
         f"User: {one_line(turn.question)}\n"
-        f"Assistant: {one_line(re.sub(r'\[S\d+\]', '', turn.answer))[:MAX_ANSWER_CHARS]}"
+        f"Assistant: {one_line(re.sub(r'\[S\d+\]|\*\*', '', turn.answer))[:MAX_ANSWER_CHARS]}"
         for turn in turns[-MAX_TURNS:]
     )
     return f"Chat so far:\n{chat}\n\nLatest message: {one_line(message)}"

@@ -150,12 +150,17 @@ class Invitation(Base):
             name="invitations_status_check",
         ),
         CheckConstraint("email = lower(email)", name="invitations_email_check"),
-        # One open invitation per person. Global, because a person joins only one tenant.
+        # Per tenant: if it were unique across tenants, inviting someone would reveal that
+        # another organization had invited them.
         Index(
-            "invitations_pending_email_key",
+            "invitations_pending_tenant_id_email_key",
+            "tenant_id",
             "email",
             unique=True,
             postgresql_where=text("status = 'pending'"),
+        ),
+        Index(
+            "invitations_pending_email_idx", "email", postgresql_where=text("status = 'pending'")
         ),
         Index("invitations_tenant_id_created_at_idx", "tenant_id", text("created_at DESC")),
     )

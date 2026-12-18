@@ -109,6 +109,8 @@ Facts read from vendor pages on 2026-12-13:
 - `super_admin` must choose a tenant explicitly and goes through the same tenant-scoped queries. Never skip the tenant filter. Cross-tenant pages live under `/admin/*`.
 - Record super admin actions inside a tenant in `audit_log`.
 - Invite only. The first sign-in creates the `users` row from an open invitation for the person's verified Clerk email. Without one, they get a 403 and no row. Tenants and users are never deleted: tenants are suspended, users disabled.
+- **Row-level security.** The API and worker connect with `DATABASE_URL` and immediately `SET ROLE raglab_app` (`app/db/session.py`). They see tenant content only after `scope_to_tenant()`, which `require_tenant()` and the ingestion job call. Seed, migrations and evals run as the owner and bypass it. A new table with tenant content needs a grant and a policy (see migration `0006`; `tests/test_rls.py` fails otherwise). API tests in pytest run as the restricted role too.
+- **Invitations must not reveal who is on the platform.** Anything an org admin can observe (status code, message, list, whether Clerk is called) is the same for an unknown email and for one known to another tenant. `tests/test_invitation_privacy.py`.
 - Routes check permissions, not personas (`backend/app/auth/permissions.py`):
 
 ```python
@@ -243,7 +245,8 @@ The other modules in the planned layout don't exist yet. Create each one when it
 - With real Gemini: PDF, DOCX, HTML, and Markdown files were uploaded, processed, and questioned. Answers cite the right document and page, took 1.1 to 1.8 seconds (12 questions), and were refused when the documents had no answer. A prompt injection inside a document was ignored.
 - A 15-page PDF takes about 25 seconds to process. A job whose worker was killed partway restarted by itself and finished in under 90 seconds.
 
-- **Eval baseline** (run `86aa2beb`, prompt v4, 50 questions): recall@5 0.96, MRR 0.85, faithfulness 0.99, correctness 0.98, citation accuracy 0.98, correct refusal 1.00, wrong refusal 0. Median answer time 3.1 s, p95 8.9 s (target: 5 s). The time varies with Gemini's load: an earlier run had a median of 1.3 s.
+- **Eval baseline** (run `01a285d9`, prompt v5, 50 questions): recall@5 0.96, MRR 0.85, faithfulness 1.00, correctness 0.99, citation accuracy 1.00, correct refusal 1.00, wrong refusal 0. Median answer time 1.4 s (it follows Gemini's load; an earlier run had 3.1 s). Answers lead with a bold sentence when detail follows it; `plain_if_alone()` removes the bold from a lone sentence, and `extract_citations()` moves markers out of bold.
+- **The evals can't see whether an answer is complete.** Their questions are single facts. A prompt that scored 98.8% still left out the flexi-entry and late-arrival rules when asked for office timings (0 of 8 samples), which is what users noticed. Adding "include what qualifies the answer" brought them in 4 of 8, but lowered correctness to 94% and produced a wrong bold lead on a calculation question: answer-first makes the model commit before it has worked the answer out. Sample a prompt change 8 times on the questions that matter, not once, and consider adding fuller-answer questions to the golden set.
 - The CI steps were simulated on a clean copy with no `.env`, no API key, and an empty database. The gate passed, then failed when search was broken on purpose.
 
 - **The frontend, in a real browser** (headless Chrome, real Clerk sign-in, real Gemini): sign-in redirect, upload with rejected files, live status, questions with citations, refusals, deleting, adding and removing a member, and signing out. Also checked at phone size and in dark mode. What other roles see, and API errors, were checked with faked API responses.

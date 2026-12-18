@@ -11,7 +11,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from psycopg import sql
-from sqlalchemy import Engine, create_engine, make_url
+from sqlalchemy import Engine, create_engine, event, make_url, text
 from sqlalchemy.orm import Session
 
 from app.api.query import get_answer_model, get_llm
@@ -25,7 +25,7 @@ from app.auth.clerk import (
 )
 from app.config import ClerkSettings, GeminiSettings, get_settings, sqlalchemy_url
 from app.db.models import Document, Tenant, User
-from app.db.session import get_session
+from app.db.session import APP_ROLE, get_session
 from app.main import app
 from app.providers.llm import Generation
 from app.providers.storage import LocalStorage, get_storage
@@ -176,10 +176,30 @@ def clerk() -> FakeClerk:
     return FakeClerk()
 
 
+@event.listens_for(Session, "after_begin")
+def _keep_test_role(session: Session, transaction, connection) -> None:
+    if session.info.get("as_app"):
+        connection.execute(text(f"SET LOCAL ROLE {APP_ROLE}"))
+
+
 @pytest.fixture
 def client(session: Session, storage: LocalStorage, llm: "FakeLLM", clerk: FakeClerk):
+    def session_for_request() -> Iterator[Session]:
+        """The test's session, as the app's role for the length of one request, so row-level
+        security applies to what the route does and not to the test's own setup."""
+        session.info["as_app"] = True
+        session.execute(text(f"SET LOCAL ROLE {APP_ROLE}"))
+        try:
+            yield session
+        finally:
+            session.rollback()  # as when a real request's session closes
+            session.info.clear()
+            session.execute(text("RESET ROLE"))
+            session.execute(text("SELECT set_config('app.tenant_id', '', true)"))
+            session.commit()  # so that a rollback in the test doesn't undo the reset
+
     app.dependency_overrides = {
-        get_session: lambda: session,
+        get_session: session_for_request,
         get_token_verifier: FakeVerifier,
         get_clerk_api: lambda: clerk,
         get_storage: lambda: storage,

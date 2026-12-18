@@ -48,17 +48,23 @@ class InvitationIn(ApiModel):
 
 
 class InvitationOut(ApiModel):
+    """An invitation as an org admin sees it. Nothing here may depend on whether the person
+    is known to the platform or to Clerk."""
+
     id: UUID
     email: str
     persona: OrgPersona
-    # Whether Clerk emailed a sign-up link. Without one, the person signs in to join.
-    emailed: bool
     expired: bool
     expires_at: datetime
     created_at: datetime
 
 
-class InvitationCreatedOut(InvitationOut):
+class AdminInvitationOut(InvitationOut):
+    # Whether Clerk emailed a sign-up link. Without one, the person signs in to join.
+    emailed: bool
+
+
+class InvitationCreatedOut(AdminInvitationOut):
     # Why no email was sent, in Clerk's words.
     email_problem: str | None
 
@@ -77,8 +83,8 @@ def member_out(user: User) -> MemberOut:
     )
 
 
-def invitation_out(invitation: Invitation, now: datetime) -> InvitationOut:
-    return InvitationOut(
+def invitation_out(invitation: Invitation, now: datetime) -> AdminInvitationOut:
+    return AdminInvitationOut(
         id=invitation.id,
         email=invitation.email,
         persona=invitation.persona,
@@ -123,18 +129,27 @@ def change_persona(
     return member_out(user)
 
 
-def list_invitations(session: Session, tenant_id: UUID) -> list[InvitationOut]:
+def list_invitations(session: Session, tenant_id: UUID) -> list[AdminInvitationOut]:
     now = datetime.now(UTC)
     return [invitation_out(i, now) for i in tenants.list_invitations(session, tenant_id)]
 
 
 def invite(
-    session: Session, clerk: ClerkApi, *, tenant_id: UUID, body: InvitationIn, actor_id: UUID
+    session: Session,
+    clerk: ClerkApi,
+    *,
+    tenant_id: UUID,
+    body: InvitationIn,
+    actor_id: UUID,
+    reveal: bool = False,
 ) -> InvitationCreatedOut:
     """Save the invitation and have Clerk email a sign-up link. If Clerk refuses, usually
     because the person already has a Clerk account, the invitation is kept without an
-    email: signing in with that email is enough to join."""
-    old_links = tenants.expire_old_invitations(session, body.email)
+    email: signing in with that email is enough to join.
+
+    Clerk is asked every time, also for people we know it will refuse, so that they can't
+    be told apart by timing or by what happens during an outage."""
+    old_links = tenants.expire_old_invitations(session, tenant_id=tenant_id, email=body.email)
     try:
         invitation = tenants.create_invitation(
             session,
@@ -142,7 +157,10 @@ def invite(
             email=body.email,
             persona=body.persona,
             invited_by=actor_id,
+            reveal=reveal,
         )
+    except tenants.AlreadyMember as exc:
+        raise HTTPException(409, "This person is already a member.") from exc
     except tenants.AlreadyHasAccount as exc:
         raise HTTPException(409, "This person already has an account.") from exc
     except tenants.AlreadyInvited as exc:
@@ -270,16 +288,21 @@ def set_status(user_id: UUID, body: StatusIn, tenant: CanDisable, session: DbSes
 @router.get("/invitations")
 def get_invitations(tenant: CanManage, session: DbSession) -> list[InvitationOut]:
     """Invitations not yet accepted or cancelled, including expired ones."""
-    return list_invitations(session, tenant.tenant_id)
+    return [org_view(i) for i in list_invitations(session, tenant.tenant_id)]
+
+
+def org_view(invitation: AdminInvitationOut) -> InvitationOut:
+    return InvitationOut(**invitation.model_dump(include=set(InvitationOut.model_fields)))
 
 
 @router.post("/invitations", status_code=201)
 def create_invitation(
     body: InvitationIn, tenant: CanManage, session: DbSession, clerk: Clerk
-) -> InvitationCreatedOut:
+) -> InvitationOut:
     """Clerk emails the person a sign-up link. They join this organization when they first
     sign in with this email."""
-    return invite(session, clerk, tenant_id=tenant.tenant_id, body=body, actor_id=tenant.user_id)
+    created = invite(session, clerk, tenant_id=tenant.tenant_id, body=body, actor_id=tenant.user_id)
+    return org_view(created)
 
 
 @router.delete("/invitations/{invitation_id}", status_code=204)

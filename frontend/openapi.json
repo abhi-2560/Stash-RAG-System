@@ -1075,7 +1075,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InvitationCreatedOut"
+                  "$ref": "#/components/schemas/InvitationOut"
                 }
               }
             }
@@ -1746,7 +1746,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/InvitationOut"
+                    "$ref": "#/components/schemas/AdminInvitationOut"
                   },
                   "title": "Response List Invitations Admin Tenants  Tenant Slug  Invitations Get"
                 }
@@ -1875,6 +1875,57 @@
   },
   "components": {
     "schemas": {
+      "AdminInvitationOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "persona": {
+            "type": "string",
+            "enum": [
+              "org_admin",
+              "org_member"
+            ],
+            "title": "Persona"
+          },
+          "expired": {
+            "type": "boolean",
+            "title": "Expired"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expiresat"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "emailed": {
+            "type": "boolean",
+            "title": "Emailed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "persona",
+          "expired",
+          "expiresAt",
+          "createdAt",
+          "emailed"
+        ],
+        "title": "AdminInvitationOut"
+      },
       "AskedQuestionOut": {
         "properties": {
           "id": {
@@ -2296,10 +2347,6 @@
             ],
             "title": "Persona"
           },
-          "emailed": {
-            "type": "boolean",
-            "title": "Emailed"
-          },
           "expired": {
             "type": "boolean",
             "title": "Expired"
@@ -2313,6 +2360,10 @@
             "type": "string",
             "format": "date-time",
             "title": "Createdat"
+          },
+          "emailed": {
+            "type": "boolean",
+            "title": "Emailed"
           },
           "emailProblem": {
             "anyOf": [
@@ -2332,10 +2383,10 @@
           "id",
           "email",
           "persona",
-          "emailed",
           "expired",
           "expiresAt",
           "createdAt",
+          "emailed",
           "emailProblem"
         ],
         "title": "InvitationCreatedOut"
@@ -2384,10 +2435,6 @@
             ],
             "title": "Persona"
           },
-          "emailed": {
-            "type": "boolean",
-            "title": "Emailed"
-          },
           "expired": {
             "type": "boolean",
             "title": "Expired"
@@ -2409,12 +2456,12 @@
           "id",
           "email",
           "persona",
-          "emailed",
           "expired",
           "expiresAt",
           "createdAt"
         ],
-        "title": "InvitationOut"
+        "title": "InvitationOut",
+        "description": "An invitation as an org admin sees it. Nothing here may depend on whether the person\nis known to the platform or to Clerk."
       },
       "MeOut": {
         "properties": {

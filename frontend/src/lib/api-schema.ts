@@ -552,6 +552,35 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AdminInvitationOut */
+        AdminInvitationOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /**
+             * Persona
+             * @enum {string}
+             */
+            persona: "org_admin" | "org_member";
+            /** Expired */
+            expired: boolean;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Emailed */
+            emailed: boolean;
+        };
         /**
          * AskedQuestionOut
          * @description A question and who asked it, but not why it failed. The answer is included only if
@@ -713,8 +742,6 @@ export interface components {
              * @enum {string}
              */
             persona: "org_admin" | "org_member";
-            /** Emailed */
-            emailed: boolean;
             /** Expired */
             expired: boolean;
             /**
@@ -727,6 +754,8 @@ export interface components {
              * Format: date-time
              */
             createdAt: string;
+            /** Emailed */
+            emailed: boolean;
             /** Emailproblem */
             emailProblem: string | null;
         };
@@ -740,7 +769,11 @@ export interface components {
              */
             persona: "org_admin" | "org_member";
         };
-        /** InvitationOut */
+        /**
+         * InvitationOut
+         * @description An invitation as an org admin sees it. Nothing here may depend on whether the person
+         *     is known to the platform or to Clerk.
+         */
         InvitationOut: {
             /**
              * Id
@@ -754,8 +787,6 @@ export interface components {
              * @enum {string}
              */
             persona: "org_admin" | "org_member";
-            /** Emailed */
-            emailed: boolean;
             /** Expired */
             expired: boolean;
             /**
@@ -1585,7 +1616,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InvitationCreatedOut"];
+                    "application/json": components["schemas"]["InvitationOut"];
                 };
             };
             /** @description Validation Error */
@@ -1925,7 +1956,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InvitationOut"][];
+                    "application/json": components["schemas"]["AdminInvitationOut"][];
                 };
             };
             /** @description Validation Error */

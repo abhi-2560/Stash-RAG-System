@@ -14,9 +14,9 @@ from pydantic import Field, model_validator
 
 from app.api import members
 from app.api.members import (
+    AdminInvitationOut,
     InvitationCreatedOut,
     InvitationIn,
-    InvitationOut,
     MemberIn,
     MemberOut,
 )
@@ -197,7 +197,7 @@ def set_persona(
 
 
 @router.get("/tenants/{tenant_slug}/invitations")
-def list_invitations(tenant: TenantFromPath, session: DbSession) -> list[InvitationOut]:
+def list_invitations(tenant: TenantFromPath, session: DbSession) -> list[AdminInvitationOut]:
     """Invitations not yet accepted or cancelled, including expired ones."""
     return members.list_invitations(session, tenant.id)
 
@@ -212,7 +212,9 @@ def create_invitation(
 ) -> InvitationCreatedOut:
     """Clerk emails the person a sign-up link. They join this organization when they first
     sign in with this email."""
-    return members.invite(session, clerk, tenant_id=tenant.id, body=body, actor_id=admin.id)
+    return members.invite(
+        session, clerk, tenant_id=tenant.id, body=body, actor_id=admin.id, reveal=True
+    )
 
 
 @router.delete("/tenants/{tenant_slug}/invitations/{invitation_id}", status_code=204)

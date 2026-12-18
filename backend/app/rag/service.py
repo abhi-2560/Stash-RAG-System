@@ -23,6 +23,7 @@ from app.rag.prompt import (
     build_prompt,
     cited_so_far,
     extract_citations,
+    plain_if_alone,
 )
 
 logger = logging.getLogger(__name__)
@@ -138,7 +139,7 @@ def answer_steps(
             break
     answered = answerable and bool(cited)
     return Answer(
-        text=text if answered else NO_ANSWER,
+        text=plain_if_alone(text) if answered else NO_ANSWER,
         answered=answered,
         citations=[_citation(n, hits[n - 1]) for n in cited] if answered else [],
         tokens_in=tokens_in,

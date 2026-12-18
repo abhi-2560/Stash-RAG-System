@@ -17,7 +17,8 @@ export type Tenant = Schemas["TenantOut"];
 export type Member = Schemas["MemberOut"];
 /** What an organization's people can be. The super admin is not one of them. */
 export type Persona = Schemas["MemberIn"]["persona"];
-export type Invitation = Schemas["InvitationOut"];
+/** What an org admin sees of an invitation. The super admin also sees whether it was emailed. */
+export type OrgInvitation = Schemas["InvitationOut"];
 
 /** The API said no. The message is safe to show. */
 export class ApiError extends Error {
