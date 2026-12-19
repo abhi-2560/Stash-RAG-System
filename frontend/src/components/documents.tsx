@@ -1,12 +1,22 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Download, ExternalLink, FileUp, LoaderCircle, RotateCw, Trash2, X } from "lucide-react";
+import {
+  Download,
+  ExternalLink,
+  FileText,
+  FileUp,
+  LoaderCircle,
+  RotateCw,
+  Trash2,
+  UploadCloud,
+  X,
+} from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ConfirmDialog, useDialog } from "@/components/confirm-dialog";
-import { Page, PageHeader, StatusBadge } from "@/components/page";
+import { Card, Page, PageHeader, StatusBadge } from "@/components/page";
 import { OrgTabs } from "@/components/shell";
-import { ErrorText, InlineError, LoadError } from "@/components/states";
+import { EmptyState, ErrorText, IconTile, InlineError, LoadError } from "@/components/states";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -64,13 +74,15 @@ export function Documents({ slug }: { slug: string }) {
             <Skeleton className="h-14" />
           </div>
         ) : documents.data.length === 0 ? (
-          <p className="text-muted-foreground py-8 text-center">
-            {canEdit
-              ? "No documents yet. The ones you add will be listed here."
-              : "No documents yet. Your org admins add the documents that questions are answered from."}
-          </p>
+          <Card>
+            <EmptyState icon={FileText}>
+              {canEdit
+                ? "No documents yet. The ones you add will be listed here."
+                : "No documents yet. Your org admins add the documents that questions are answered from."}
+            </EmptyState>
+          </Card>
         ) : (
-          <ul className="divide-y border-y">
+          <ul className="bg-card divide-y overflow-hidden rounded-xl border shadow-xs">
             {documents.data.map((document) => (
               <Row
                 key={document.id}
@@ -120,8 +132,8 @@ function Row({
   const error = original.error ?? retry.error;
 
   return (
-    <li className="flex items-center gap-3 py-3">
-      <span className="bg-muted text-muted-foreground w-13 shrink-0 rounded-sm py-1 text-center font-mono text-xs uppercase">
+    <li className="hover:bg-muted/40 flex items-center gap-3 px-3 py-3.5 transition-colors sm:gap-4 sm:px-5">
+      <span className="bg-secondary text-secondary-foreground flex size-10 shrink-0 items-center justify-center rounded-lg font-mono text-[0.625rem] font-medium uppercase sm:size-11">
         {document.docType}
       </span>
       <div className="min-w-0 flex-1">
@@ -157,7 +169,7 @@ function Row({
         {error && <ErrorText error={error} />}
       </div>
       <StatusBadge status={document.status as "pending" | "processing" | "ready" | "failed"} />
-      <div className="flex shrink-0">
+      <div className="text-muted-foreground flex shrink-0 max-sm:flex-col">
         <Button
           variant="ghost"
           size="icon"
@@ -173,6 +185,7 @@ function Row({
             variant="ghost"
             size="icon"
             title="Delete"
+            className="hover:text-destructive hover:bg-destructive/10"
             aria-label={`Delete ${document.title}`}
             onClick={onDelete}
           >
@@ -284,11 +297,12 @@ function Upload({ slug }: { slug: string }) {
     <section aria-label="Add documents" className="space-y-3">
       <div
         className={cn(
-          "border-input flex flex-wrap items-center justify-between gap-4 rounded-xl border border-dashed p-5",
+          "border-input bg-card/60 flex flex-wrap items-center gap-4 rounded-xl border-[1.5px] border-dashed p-5 transition-colors sm:p-6",
           dragging && "border-primary bg-accent",
         )}
       >
-        <div className="min-w-0">
+        <IconTile icon={UploadCloud} />
+        <div className="min-w-0 flex-1 basis-48">
           <p className="font-medium wrap-anywhere" aria-live="polite">
             {progress
               ? `Uploading ${progress.name}${progress.left > 0 ? ` and ${progress.left} more` : ""}`
@@ -315,7 +329,7 @@ function Upload({ slug }: { slug: string }) {
         />
       </div>
       {failures.length > 0 && (
-        <div role="alert">
+        <div role="alert" className="border-destructive/30 bg-destructive/5 rounded-xl border p-3">
           <ul className="space-y-1 text-sm">
             {failures.map((failure) => (
               <li key={failure.id} className="flex items-start gap-2">

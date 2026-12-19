@@ -1,11 +1,19 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { LoaderCircle, Mail, Send, Users } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { ConfirmDialog, useDialog } from "@/components/confirm-dialog";
-import { Card, Page, PageHeader, StatusBadge } from "@/components/page";
+import { Avatar, Card, Page, PageHeader, SectionHeader, StatusBadge } from "@/components/page";
 import { OrgTabs } from "@/components/shell";
-import { DashboardLink, ErrorText, Loading, LoadError, Message } from "@/components/states";
+import {
+  DashboardLink,
+  EmptyState,
+  ErrorText,
+  Loading,
+  LoadError,
+  Message,
+} from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -100,9 +108,7 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
 
   return (
     <section aria-labelledby="invitations" className="space-y-4">
-      <h2 id="invitations" className="font-medium">
-        Invitations
-      </h2>
+      <SectionHeader id="invitations" title="Invitations" />
       <div>
         <form onSubmit={submit} className="flex flex-wrap gap-2">
           <Input
@@ -118,6 +124,7 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
           />
           <PersonaSelect label="Invite as" value={persona} onChange={setPersona} />
           <Button type="submit" disabled={!email.trim() || invite.isPending}>
+            {invite.isPending ? <LoaderCircle className="motion-safe:animate-spin" /> : <Send />}
             Invite
           </Button>
         </form>
@@ -136,8 +143,14 @@ export function Invitations({ scope }: { scope: PeopleScope }) {
       {invitations.data && invitations.data.length > 0 && (
         <ul className="divide-y border-y">
           {invitations.data.map((invitation) => (
-            <li key={invitation.id} className="flex flex-wrap items-center gap-3 py-2.5">
-              <span className="min-w-0 basis-full break-words sm:flex-1 sm:basis-0">
+            <li key={invitation.id} className="flex flex-wrap items-center gap-3 py-3">
+              <span
+                aria-hidden
+                className="border-input text-muted-foreground flex size-9 shrink-0 items-center justify-center rounded-full border border-dashed max-sm:hidden"
+              >
+                <Mail className="size-4" />
+              </span>
+              <span className="min-w-0 basis-full text-sm font-medium break-words sm:flex-1 sm:basis-0">
                 {invitation.email}
               </span>
               <span className="text-muted-foreground text-sm">
@@ -221,28 +234,29 @@ export function Members({ scope, myId }: { scope: PeopleScope; myId?: string }) 
 
   return (
     <section aria-labelledby="members" className="space-y-4">
-      <h2 id="members" className="font-medium">
-        Members
-      </h2>
+      <SectionHeader id="members" title="Members" />
       {error && <ErrorText error={error} />}
       {members.data ? (
         members.data.length === 0 ? (
-          <p className="text-muted-foreground">
+          <EmptyState icon={Users}>
             Nobody yet. People appear here once they accept an invitation.
-          </p>
+          </EmptyState>
         ) : (
           <ul className="divide-y border-y">
             {members.data.map((member) => {
               const isMe = member.userId === myId;
               const disabled = member.status === "disabled";
               return (
-                <li key={member.userId} className="flex flex-wrap items-center gap-3 py-2.5">
+                <li key={member.userId} className="flex flex-wrap items-center gap-3 py-3">
+                  <span className="max-sm:hidden">
+                    <Avatar name={member.name || member.email} />
+                  </span>
                   <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
-                    <p className="break-words">
+                    <p className="text-sm font-medium break-words">
                       {member.name ? `${member.name} · ${member.email}` : member.email}
                       {isMe && <span className="text-muted-foreground"> (you)</span>}
                     </p>
-                    <p className="text-muted-foreground text-sm">
+                    <p className="text-muted-foreground text-xs">
                       {member.lastSeenAt
                         ? `Last seen ${timeAgo(member.lastSeenAt)}`
                         : "Not seen yet"}

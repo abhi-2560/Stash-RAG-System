@@ -17,7 +17,7 @@ export function InviteOnlySignUp() {
   const [invited] = useState(() => params.has("__clerk_ticket") || path !== "/sign-up");
   if (invited) return <SignUp />;
   return (
-    <Card className="max-w-sm p-8 text-center">
+    <Card className="max-w-sm p-8 text-center shadow-lg sm:p-8">
       <span className="bg-primary/10 text-primary mx-auto flex size-12 items-center justify-center rounded-full">
         <MailCheck className="size-6" aria-hidden />
       </span>

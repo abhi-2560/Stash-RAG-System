@@ -1,18 +1,23 @@
 "use client";
 
-import { SignOutButton, UserButton } from "@clerk/nextjs";
+import { useClerk, useUser } from "@clerk/nextjs";
 import {
   BarChart3,
   Building2,
+  ChevronsUpDown,
   CircleDollarSign,
+  Eye,
   FileText,
   History,
   House,
   LayoutDashboard,
+  LogOut,
   Menu,
   MessageSquare,
   ShieldCheck,
+  User,
   Users,
+  UserX,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -20,8 +25,18 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Dialog } from "radix-ui";
 import { useState, type ReactNode } from "react";
+import { Avatar } from "@/components/page";
 import { Message } from "@/components/states";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ApiError, type Me } from "@/lib/api";
 import { useMe, useTenants } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -70,9 +85,23 @@ function itemsFor(me: Me): Item[] {
 
 const ROLES = { super_admin: "Super admin", org_admin: "Org admin", org_member: "Member" };
 
+function useSignOut() {
+  const { signOut } = useClerk();
+  const [signingOut, setSigningOut] = useState(false);
+
+  function trigger() {
+    if (signingOut) return;
+    setSigningOut(true);
+    void signOut({ redirectUrl: "/" }).catch(() => setSigningOut(false));
+  }
+
+  return { signingOut, trigger };
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const me = useMe();
   const [open, setOpen] = useState(false);
+  const { signingOut, trigger: handleSignOut } = useSignOut();
 
   // No invitation, or a disabled account: there is nothing to navigate to.
   if (me.error instanceof ApiError && me.error.status === 403) {
@@ -95,48 +124,70 @@ export function Shell({ children }: { children: ReactNode }) {
       >
         Skip to content
       </a>
-      <aside className="bg-card hidden w-60 shrink-0 flex-col border-r md:flex">
+      <aside className="bg-sidebar text-sidebar-foreground border-sidebar-border hidden w-64 shrink-0 flex-col border-r md:flex">
         <Sidebar me={me.data} />
       </aside>
-      <div className="bg-card flex items-center gap-2 border-b px-3 py-2 md:hidden">
-        <Dialog.Root open={open} onOpenChange={setOpen}>
-          <Dialog.Trigger asChild>
-            <Button variant="ghost" size="icon" aria-label="Open menu">
-              <Menu />
-            </Button>
-          </Dialog.Trigger>
-          <Dialog.Portal>
-            <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
-            <Dialog.Content
-              aria-describedby={undefined}
-              className="bg-card fixed inset-y-0 left-0 z-50 flex w-64 flex-col overscroll-contain border-r"
-            >
-              <Dialog.Title className="sr-only">Menu</Dialog.Title>
-              <Dialog.Close asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="absolute top-3 right-3"
-                  aria-label="Close menu"
-                >
-                  <X />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="bg-card flex h-13 shrink-0 items-center gap-2 border-b px-3 shadow-xs sm:px-6">
+          <div className="flex items-center gap-2 md:hidden">
+            <Dialog.Root open={open} onOpenChange={setOpen}>
+              <Dialog.Trigger asChild>
+                <Button variant="ghost" size="icon" aria-label="Open menu">
+                  <Menu />
                 </Button>
-              </Dialog.Close>
-              <Sidebar me={me.data} onNavigate={() => setOpen(false)} />
-            </Dialog.Content>
-          </Dialog.Portal>
-        </Dialog.Root>
-        <span className="font-semibold tracking-tight">rag-lab</span>
-        <div className="ml-auto flex size-7 items-center">
-          <UserButton />
+              </Dialog.Trigger>
+              <Dialog.Portal>
+                <Dialog.Overlay className="data-open:animate-in data-open:fade-in-0 fixed inset-0 z-40 bg-black/50" />
+                <Dialog.Content
+                  aria-describedby={undefined}
+                  className="bg-sidebar text-sidebar-foreground data-open:animate-in data-open:slide-in-from-left fixed inset-y-0 left-0 z-50 flex w-64 flex-col overscroll-contain shadow-lg"
+                >
+                  <Dialog.Title className="sr-only">Menu</Dialog.Title>
+                  <Dialog.Close asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-sidebar-muted hover:bg-sidebar-accent hover:text-sidebar-foreground dark:hover:bg-sidebar-accent absolute top-4 right-3"
+                      aria-label="Close menu"
+                    >
+                      <X />
+                    </Button>
+                  </Dialog.Close>
+                  <Sidebar me={me.data} onNavigate={() => setOpen(false)} />
+                </Dialog.Content>
+              </Dialog.Portal>
+            </Dialog.Root>
+            <span className="flex items-center gap-2 font-semibold tracking-tight">
+              <Logo />
+              rag-lab
+            </span>
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            {me.data && (
+              <div className="md:hidden">
+                <AccountMenu me={me.data} compact />
+              </div>
+            )}
+            <ThemeToggle />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleSignOut}
+              disabled={signingOut}
+            >
+              <LogOut aria-hidden />
+              {signingOut ? "Signing out…" : "Sign out"}
+            </Button>
+          </div>
+        </header>
+        <div
+          id="content"
+          tabIndex={-1}
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto outline-none"
+        >
+          {children}
         </div>
-      </div>
-      <div
-        id="content"
-        tabIndex={-1}
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto outline-none"
-      >
-        {children}
       </div>
     </div>
   );
@@ -144,20 +195,43 @@ export function Shell({ children }: { children: ReactNode }) {
 
 function Sidebar({ me, onNavigate }: { me?: Me; onNavigate?: () => void }) {
   const path = usePathname();
+  const workspace = me && (me.tenant?.name ?? "Platform");
+  const ring = "outline-none focus-visible:ring-2 focus-visible:ring-sidebar-foreground/60";
   return (
     <>
-      <div className="px-5 pt-5 pb-4">
-        <Link href="/start" onClick={onNavigate} className="flex items-center gap-2">
-          <Logo />
+      <div className="px-4 pt-5 pb-4">
+        <Link
+          href="/start"
+          onClick={onNavigate}
+          className={cn("flex w-fit items-center gap-2.5 rounded-lg px-1", ring)}
+        >
+          <Logo inverted />
           <span className="text-lg font-semibold tracking-tight">rag-lab</span>
         </Link>
-        <p className="text-muted-foreground mt-3 min-h-5 truncate text-xs font-medium tracking-wide uppercase">
-          {me && (me.tenant?.name ?? "Platform")}
-        </p>
+        <div className="border-sidebar-border mt-5 flex min-h-14 items-center gap-2.5 rounded-xl border px-3 py-2">
+          {workspace && (
+            <>
+              <span
+                aria-hidden
+                className="bg-sidebar-accent flex size-8 shrink-0 items-center justify-center rounded-lg text-sm font-semibold uppercase"
+              >
+                {workspace[0]}
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-medium" title={workspace}>
+                  {workspace}
+                </span>
+                <span className="text-sidebar-muted block text-xs">
+                  {me.tenant ? "Organization" : "Administration"}
+                </span>
+              </span>
+            </>
+          )}
+        </div>
       </div>
       <nav
         aria-label="Main"
-        className="flex flex-1 flex-col gap-1 overflow-y-auto overscroll-contain px-3"
+        className="flex flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-3"
       >
         {me &&
           itemsFor(me).map(({ href, label, icon: Icon, active }) => (
@@ -167,42 +241,98 @@ function Sidebar({ me, onNavigate }: { me?: Me; onNavigate?: () => void }) {
               onClick={onNavigate}
               aria-current={active(path) ? "page" : undefined}
               className={cn(
-                "focus-visible:ring-ring flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium outline-none focus-visible:ring-2",
+                "group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                ring,
                 active(path)
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  ? "bg-sidebar-active text-sidebar-active-foreground before:bg-highlight before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full"
+                  : "text-sidebar-muted hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
               )}
             >
-              <Icon className="size-4" aria-hidden />
+              <Icon className="size-4.5 shrink-0" aria-hidden />
               {label}
             </Link>
           ))}
       </nav>
       {me && (
-        <div className="flex items-center gap-3 border-t p-4">
-          {/* On a phone the account button is in the top bar. */}
-          {!onNavigate && (
-            <div className="flex size-7 items-center">
-              <UserButton />
-            </div>
-          )}
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium" title={me.email}>
-              {me.name || me.email}
-            </p>
-            <p className="text-muted-foreground text-xs">{ROLES[me.persona]}</p>
-          </div>
+        <div className="border-sidebar-border border-t p-3">
+          <AccountMenu me={me} onNavigate={onNavigate} />
         </div>
       )}
     </>
   );
 }
 
-export function Logo() {
+function AccountMenu({
+  me,
+  compact = false,
+  onNavigate,
+}: {
+  me: Me;
+  compact?: boolean;
+  onNavigate?: () => void;
+}) {
+  const { user } = useUser();
+  const { signingOut, trigger: handleSignOut } = useSignOut();
+  const displayName = me.name || user?.fullName || me.email;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        {compact ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Account menu"
+            className="rounded-full"
+          >
+            <Avatar name={displayName} />
+          </Button>
+        ) : (
+          <button
+            type="button"
+            aria-label="Account menu"
+            className="hover:bg-sidebar-accent focus-visible:ring-sidebar-foreground/60 flex w-full cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors outline-none focus-visible:ring-2"
+          >
+            <Avatar name={displayName} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium" title={me.email}>
+                {displayName}
+              </span>
+              <span className="text-sidebar-muted block text-xs">{ROLES[me.persona]}</span>
+            </span>
+            <ChevronsUpDown aria-hidden className="text-sidebar-muted size-4 shrink-0" />
+          </button>
+        )}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align={compact ? "end" : "start"} side="top" className="w-60">
+        <DropdownMenuLabel className="font-normal">
+          <p className="truncate text-sm font-medium">{displayName}</p>
+          <p className="text-muted-foreground truncate text-xs">{me.email}</p>
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link href="/profile" onClick={onNavigate}>
+            <User aria-hidden />
+            View my profile
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={signingOut} onSelect={handleSignOut}>
+          <LogOut aria-hidden />
+          {signingOut ? "Signing out…" : "Sign out"}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export function Logo({ inverted = false }: { inverted?: boolean }) {
   return (
     <span
       aria-hidden
-      className="bg-primary text-primary-foreground flex size-8 items-center justify-center rounded-lg"
+      className={cn(
+        "flex size-8 shrink-0 items-center justify-center rounded-lg",
+        inverted ? "bg-sidebar-foreground text-sidebar" : "bg-primary text-primary-foreground",
+      )}
     >
       <ShieldCheck className="size-5" />
     </span>
@@ -210,14 +340,16 @@ export function Logo() {
 }
 
 function NoAccess({ title, children }: { title: string; children: ReactNode }) {
+  const { signingOut, trigger: handleSignOut } = useSignOut();
   return (
     <main role="alert" className="flex min-h-dvh items-center justify-center">
       <Message
+        icon={UserX}
         title={title}
         action={
-          <SignOutButton>
-            <Button variant="outline">Log out</Button>
-          </SignOutButton>
+          <Button variant="outline" onClick={handleSignOut} disabled={signingOut}>
+            {signingOut ? "Logging out…" : "Log out"}
+          </Button>
         }
       >
         {children}
@@ -247,9 +379,12 @@ function Tabs({ slug }: { slug: string }) {
   ];
   return (
     <div className="bg-card border-b px-4 pt-3 sm:px-8">
-      <p className="text-muted-foreground text-xs">
-        Viewing <span className="text-foreground font-medium">{name}</span> as super admin. Opening
-        its documents or questions is recorded in the audit log.
+      <p className="text-muted-foreground flex items-start gap-1.5 text-xs">
+        <Eye aria-hidden className="mt-px size-3.5 shrink-0" />
+        <span>
+          Viewing <span className="text-foreground font-medium">{name}</span> as super admin.
+          Opening its documents or questions is recorded in the audit log.
+        </span>
       </p>
       <nav aria-label="Organization" className="mt-2 flex gap-1 overflow-x-auto">
         {tabs.map(([href, label]) => (
@@ -258,7 +393,7 @@ function Tabs({ slug }: { slug: string }) {
             href={href}
             aria-current={path === href ? "page" : undefined}
             className={cn(
-              "border-b-2 px-3 py-2 text-sm font-medium",
+              "focus-visible:ring-ring rounded-t-md border-b-2 px-3 py-2 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset",
               path === href
                 ? "border-primary text-foreground"
                 : "text-muted-foreground hover:text-foreground border-transparent",

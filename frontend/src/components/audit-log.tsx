@@ -1,9 +1,17 @@
 "use client";
 
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { History } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { Card, Page, PageHeader } from "@/components/page";
-import { DashboardLink, ErrorText, Loading, LoadError, Message } from "@/components/states";
+import { Avatar, Card, Page, PageHeader } from "@/components/page";
+import {
+  DashboardLink,
+  EmptyState,
+  ErrorText,
+  Loading,
+  LoadError,
+  Message,
+} from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -115,7 +123,7 @@ function Entries() {
           </SelectContent>
         </Select>
       </div>
-      <Card className="py-2">
+      <Card className="py-2 sm:py-2">
         {entries.error && !rows ? (
           <div className="py-4">
             <ErrorText error={entries.error} />
@@ -123,7 +131,7 @@ function Entries() {
         ) : !rows ? (
           <Skeleton className="my-3 h-24" />
         ) : rows.length === 0 ? (
-          <p className="text-muted-foreground py-8 text-center text-sm">Nothing here yet.</p>
+          <EmptyState icon={History}>Nothing here yet.</EmptyState>
         ) : (
           <ul aria-label="Events" className="divide-y">
             {rows.map((entry) => (
@@ -150,7 +158,10 @@ function Entries() {
 
 function Row({ entry }: { entry: Entry }) {
   return (
-    <li className="flex flex-wrap items-baseline gap-x-4 gap-y-1 py-3">
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3.5">
+      <span className="max-sm:hidden">
+        <Avatar name={entry.actorEmail} />
+      </span>
       <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
         <p className="text-sm font-medium wrap-anywhere">{describeAudit(entry)}</p>
         <p className="text-muted-foreground mt-0.5 text-xs wrap-anywhere">

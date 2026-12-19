@@ -3,7 +3,15 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Card, Page, PageHeader, StatusBadge } from "@/components/page";
+import {
+  Card,
+  Page,
+  PageHeader,
+  StatGrid,
+  statCell,
+  StatusBadge,
+  StatValue,
+} from "@/components/page";
 import { DashboardLink, ErrorText, Loading, LoadError, Message } from "@/components/states";
 import {
   Select,
@@ -76,35 +84,37 @@ function Report() {
           </Select>
         }
       />
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <StatGrid className="grid-cols-2 lg:grid-cols-4">
         {totals.map(([label, value, format]) => (
-          <Card key={label}>
-            <p className="text-muted-foreground text-sm">{label}</p>
-            {value === undefined ? (
-              <Skeleton className="mt-2 h-9 w-16" />
-            ) : (
-              <p className="mt-1 text-3xl font-semibold tabular-nums">{format(value)}</p>
-            )}
-          </Card>
+          <div key={label} className={statCell}>
+            <StatValue label={label} value={value === undefined ? undefined : format(value)} />
+          </div>
         ))}
-      </div>
-      <Card className="overflow-x-auto py-2">
+      </StatGrid>
+      <Card className="overflow-x-auto p-0 sm:p-0">
         {report.error && !rows ? (
-          <div className="py-4">
+          <div className="p-5">
             <ErrorText error={report.error} />
           </div>
         ) : !rows ? (
-          <Skeleton className="my-3 h-24" />
+          <Skeleton className="m-5 h-24" />
         ) : (
           <table className="w-full min-w-xl text-sm">
             <caption className="sr-only">Usage by organization in {monthName(month)}</caption>
-            <thead className="text-muted-foreground text-xs">
+            <thead className="bg-muted text-muted-foreground text-xs">
               <tr className="border-b">
-                <th scope="col" className="py-2 pr-3 text-left font-medium">
+                <th
+                  scope="col"
+                  className="bg-muted sticky left-0 py-3 pr-3 pl-4 text-left font-medium sm:pl-6"
+                >
                   Organization
                 </th>
                 {["People", "Documents", "Storage", "Questions", "Tokens", "Cost"].map((name) => (
-                  <th key={name} scope="col" className="py-2 pl-3 text-right font-medium">
+                  <th
+                    key={name}
+                    scope="col"
+                    className="py-3 pl-3 text-right font-medium last:pr-4 sm:last:pr-6"
+                  >
                     {name}
                   </th>
                 ))}
@@ -112,8 +122,11 @@ function Report() {
             </thead>
             <tbody className="divide-y">
               {rows.map((row) => (
-                <tr key={row.tenantId}>
-                  <th scope="row" className="py-3 pr-3 text-left font-medium">
+                <tr key={row.tenantId} className="group hover:bg-muted/50 transition-colors">
+                  <th
+                    scope="row"
+                    className="bg-card group-hover:bg-muted sticky left-0 max-w-40 py-3.5 pr-3 pl-4 text-left font-medium wrap-anywhere sm:max-w-none sm:pl-6"
+                  >
                     <Link
                       href={`/admin/organizations/${row.slug}`}
                       className="focus-visible:ring-ring rounded-sm outline-none hover:underline focus-visible:ring-2"
@@ -134,7 +147,10 @@ function Report() {
                     (row.tokensIn + row.tokensOut).toLocaleString(),
                     `${usd(row.costUsd)}${row.unpriced ? " *" : ""}`,
                   ].map((value, index) => (
-                    <td key={index} className="py-3 pl-3 text-right whitespace-nowrap tabular-nums">
+                    <td
+                      key={index}
+                      className="py-3.5 pl-3 text-right whitespace-nowrap tabular-nums last:pr-4 sm:last:pr-6"
+                    >
                       {value}
                     </td>
                   ))}

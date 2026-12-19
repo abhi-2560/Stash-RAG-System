@@ -51,7 +51,7 @@ export function Feedback({
   ] as const;
 
   return (
-    <div className="mt-4 max-w-prose">
+    <div className="mt-5 max-w-prose">
       <div role="group" aria-label="Did this answer help?" className="flex gap-1">
         {choices.map(([value, Icon, label]) => (
           <Button

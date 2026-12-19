@@ -1,10 +1,30 @@
 "use client";
 
-import { ArrowRight, FileText, FileUp, MessageSquare, UserPlus } from "lucide-react";
+import {
+  ArrowRight,
+  CircleCheck,
+  FileText,
+  FileUp,
+  MailPlus,
+  MessageSquare,
+  Search,
+  TriangleAlert,
+  UserPlus,
+  Users,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Card, Page, PageHeader, StatusBadge } from "@/components/page";
+import {
+  Card,
+  MoreLink,
+  Page,
+  PageHeader,
+  SectionHeader,
+  Stat,
+  StatGrid,
+  StatusBadge,
+} from "@/components/page";
 import { LoadError, Loading, Message } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -65,21 +85,33 @@ function AdminHome({ slug, me }: { slug: string; me: Me }) {
           </Button>
         }
       />
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Documents ready" value={count("ready")} href={`${base}/documents`} />
-        <Stat label="Documents failed" value={count("failed")} href={`${base}/documents`} />
+      <StatGrid className="grid-cols-2 lg:grid-cols-4">
         <Stat
+          icon={CircleCheck}
+          label="Documents ready"
+          value={count("ready")}
+          href={`${base}/documents`}
+        />
+        <Stat
+          icon={TriangleAlert}
+          label="Documents failed"
+          value={count("failed")}
+          href={`${base}/documents`}
+        />
+        <Stat
+          icon={Users}
           label="Active people"
           value={members.data?.filter((m) => m.status === "active").length}
           href={`${base}/members`}
         />
         <Stat
+          icon={MailPlus}
           label="Pending invites"
           value={invitations.data?.filter((i) => !i.expired).length}
           href={`${base}/members`}
         />
-      </div>
-      <h2 className="pt-2 font-semibold">What you can do</h2>
+      </StatGrid>
+      <h2 className="pt-2 font-semibold tracking-tight">What you can do</h2>
       <div className="grid gap-4 md:grid-cols-3">
         <Action
           href={`${base}/documents`}
@@ -130,17 +162,23 @@ function MemberHome({ slug, me }: { slug: string; me: Me }) {
         title={hello(me)}
         description={`Find answers in ${me.tenant!.name}'s documents.`}
       />
-      <Card>
+      <Card className="border-primary/20">
         <form onSubmit={submit} className="flex flex-wrap gap-2">
-          <Input
-            aria-label="What do you want to know?"
-            placeholder="What do you want to know?"
-            maxLength={2000}
-            className="h-10 min-w-52 flex-1"
-            value={question}
-            onChange={(event) => setQuestion(event.target.value)}
-          />
-          <Button type="submit" size="lg" disabled={!question.trim()}>
+          <div className="relative min-w-52 flex-1">
+            <Search
+              aria-hidden
+              className="text-muted-foreground pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2"
+            />
+            <Input
+              aria-label="What do you want to know?"
+              placeholder="What do you want to know?"
+              maxLength={2000}
+              className="h-11 pl-10"
+              value={question}
+              onChange={(event) => setQuestion(event.target.value)}
+            />
+          </div>
+          <Button type="submit" size="lg" className="h-11" disabled={!question.trim()}>
             Continue <ArrowRight />
           </Button>
         </form>
@@ -160,7 +198,7 @@ function MemberHome({ slug, me }: { slug: string; me: Me }) {
             <Empty>Questions you ask will appear here.</Empty>
           ) : (
             recent.map((past) => (
-              <li key={past.id} className="flex items-baseline gap-3 py-2.5 text-sm">
+              <li key={past.id} className="flex items-baseline gap-3 py-3 text-sm">
                 <Link
                   href={`${base}/chat?c=${past.conversationId}`}
                   className="min-w-0 flex-1 truncate hover:underline"
@@ -185,7 +223,8 @@ function MemberHome({ slug, me }: { slug: string; me: Me }) {
             <Empty>No documents yet. Your org admins add them.</Empty>
           ) : (
             ready.slice(0, 5).map((document) => (
-              <li key={document.id} className="flex items-center gap-3 py-2.5 text-sm">
+              <li key={document.id} className="flex items-center gap-3 py-3 text-sm">
+                <FileText aria-hidden className="text-muted-foreground size-4 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{document.title}</span>
                 <StatusBadge status="ready" />
               </li>
@@ -197,33 +236,19 @@ function MemberHome({ slug, me }: { slug: string; me: Me }) {
   );
 }
 
-export function Stat({ label, value, href }: { label: string; value?: number; href: string }) {
-  return (
-    <Link
-      href={href}
-      className="bg-card hover:border-ring focus-visible:ring-ring rounded-xl border p-5 outline-none focus-visible:ring-2"
-    >
-      <p className="text-muted-foreground text-sm">{label}</p>
-      {value === undefined ? (
-        <Skeleton className="mt-2 h-9 w-12" />
-      ) : (
-        <p className="mt-1 text-3xl font-semibold tabular-nums">{value}</p>
-      )}
-    </Link>
-  );
-}
-
 function Action(props: { href: string; icon: ReactNode; title: string; text: string }) {
   return (
     <Link
       href={props.href}
-      className="bg-card hover:border-ring focus-visible:ring-ring rounded-xl border p-5 outline-none focus-visible:ring-2"
+      className="bg-card hover:border-ring focus-visible:ring-ring group flex gap-4 rounded-xl border p-5 shadow-xs transition-[border-color,box-shadow] outline-none hover:shadow-sm focus-visible:ring-2"
     >
-      <span className="bg-primary/10 text-primary flex size-10 items-center justify-center rounded-lg [&_svg]:size-5">
+      <span className="bg-primary/10 text-primary group-hover:bg-primary group-hover:text-primary-foreground flex size-10 shrink-0 items-center justify-center rounded-lg transition-colors [&_svg]:size-5">
         {props.icon}
       </span>
-      <p className="mt-3 font-medium">{props.title}</p>
-      <p className="text-muted-foreground mt-1 text-sm">{props.text}</p>
+      <span className="min-w-0">
+        <span className="block font-medium">{props.title}</span>
+        <span className="text-muted-foreground mt-1 block text-sm">{props.text}</span>
+      </span>
     </Link>
   );
 }
@@ -231,17 +256,15 @@ function Action(props: { href: string; icon: ReactNode; title: string; text: str
 function List(props: { title: string; href: string; link: string; children: ReactNode }) {
   return (
     <Card>
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 className="font-semibold">{props.title}</h2>
-        <Link href={props.href} className="text-primary text-sm font-medium hover:underline">
-          {props.link}
-        </Link>
-      </div>
+      <SectionHeader
+        title={props.title}
+        action={<MoreLink href={props.href}>{props.link}</MoreLink>}
+      />
       <ul className="mt-2 divide-y">{props.children}</ul>
     </Card>
   );
 }
 
 function Empty({ children }: { children: ReactNode }) {
-  return <li className="text-muted-foreground py-4 text-sm">{children}</li>;
+  return <li className="text-muted-foreground py-6 text-center text-sm">{children}</li>;
 }

@@ -1,7 +1,15 @@
 "use client";
 
 import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { ArrowUp, Square } from "lucide-react";
+import {
+  ArrowUp,
+  FileText,
+  FileUp,
+  LoaderCircle,
+  MessageSquare,
+  Search,
+  Square,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -303,19 +311,20 @@ export function Chat({ slug }: { slug: string }) {
               <article
                 key={exchange.key}
                 ref={index === exchanges.length - 1 ? latest : undefined}
-                className="scroll-mt-2 border-b py-8 last:min-h-[60vh] last:border-0"
+                className="scroll-mt-2 border-b py-8 last:min-h-[60vh] last:border-0 sm:py-10"
               >
                 <div className="mb-4">
-                  <h2 className="max-w-prose text-lg font-semibold break-words whitespace-pre-wrap">
+                  <h2 className="max-w-prose text-xl leading-snug font-semibold tracking-tight break-words whitespace-pre-wrap">
                     {exchange.question}
                   </h2>
                   {searchQuery && (
-                    <p className="text-muted-foreground mt-1 max-w-prose text-sm break-words">
+                    <p className="text-muted-foreground mt-1.5 flex max-w-prose items-start gap-1.5 text-sm break-words">
+                      <Search aria-hidden className="mt-0.5 size-3.5 shrink-0" />
                       Searched for: {searchQuery}
                     </p>
                   )}
                   {exchange.askedAt && (
-                    <p className="text-muted-foreground mt-0.5 text-sm">
+                    <p className="text-muted-foreground mt-1 text-xs">
                       {timeAgo(exchange.askedAt)}
                     </p>
                   )}
@@ -362,9 +371,9 @@ export function Chat({ slug }: { slug: string }) {
 
         <form
           onSubmit={submit}
-          className="bg-background sticky bottom-0 pb-[max(1rem,env(safe-area-inset-bottom))]"
+          className="from-background via-background sticky bottom-0 bg-linear-to-t to-transparent pt-2 pb-[max(1rem,env(safe-area-inset-bottom))]"
         >
-          <div className="bg-card border-input focus-within:border-ring focus-within:ring-ring/30 flex items-end gap-2 rounded-xl border p-2 focus-within:ring-3">
+          <div className="bg-card border-input focus-within:border-ring focus-within:ring-ring/30 flex items-end gap-2 rounded-2xl border p-2 shadow-lg transition-[border-color,box-shadow] focus-within:ring-3">
             <Textarea
               aria-label="Your question"
               aria-describedby="question-hint"
@@ -375,7 +384,7 @@ export function Chat({ slug }: { slug: string }) {
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={onKeyDown}
-              className="max-h-48 min-h-9 resize-none border-0 bg-transparent text-base shadow-none focus-visible:ring-0 dark:bg-transparent"
+              className="max-h-48 min-h-10 resize-none border-0 bg-transparent px-2 text-base shadow-none focus-visible:ring-0 md:text-[0.9375rem] dark:bg-transparent"
             />
             {ask.isPending ? (
               <Button
@@ -400,7 +409,10 @@ export function Chat({ slug }: { slug: string }) {
               </Button>
             )}
           </div>
-          <p id="question-hint" className="text-muted-foreground mt-2 text-center text-xs">
+          <p
+            id="question-hint"
+            className="text-muted-foreground mt-2.5 text-center text-xs text-pretty"
+          >
             <Hint
               slug={slug}
               nothingToSearch={nothingToSearch}
@@ -460,7 +472,7 @@ function Welcome({
 }) {
   if (ready > 0) {
     return (
-      <Message as="h2" title="What would you like to know?">
+      <Message as="h2" icon={MessageSquare} title="What would you like to know?">
         Answers come only from your {ready === 1 ? "document" : `${ready} documents`}, and every
         statement links to the passage it came from.
       </Message>
@@ -468,7 +480,7 @@ function Welcome({
   }
   if (!canEdit && !working) {
     return (
-      <Message as="h2" title="No documents yet">
+      <Message as="h2" icon={FileText} title="No documents yet">
         Your org admins add the documents that questions are answered from. You can ask as soon as
         the first one is ready.
       </Message>
@@ -477,6 +489,7 @@ function Welcome({
   return (
     <Message
       as="h2"
+      icon={working ? LoaderCircle : FileUp}
       title={working ? "Your documents are being processed" : "Add a document to get started"}
       action={
         <Button asChild variant={working ? "outline" : "default"}>

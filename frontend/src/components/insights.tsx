@@ -1,12 +1,28 @@
 "use client";
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { MessagesSquare } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Card, Page, PageHeader, StatusBadge } from "@/components/page";
+import {
+  Card,
+  Page,
+  PageHeader,
+  StatGrid,
+  statLink,
+  StatusBadge,
+  StatValue,
+} from "@/components/page";
 import { Markdown } from "@/components/markdown";
 import { OrgTabs } from "@/components/shell";
-import { DashboardLink, ErrorText, Loading, LoadError, Message } from "@/components/states";
+import {
+  DashboardLink,
+  EmptyState,
+  ErrorText,
+  Loading,
+  LoadError,
+  Message,
+} from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -124,11 +140,7 @@ function Questions({ slug }: { slug: string }) {
           </Select>
         }
       />
-      <div
-        role="group"
-        aria-label="Filter by outcome"
-        className="grid grid-cols-2 gap-4 lg:grid-cols-5"
-      >
+      <StatGrid role="group" aria-label="Filter by outcome" className="grid-cols-2 lg:grid-cols-5">
         {filters.map(([value, label, count]) => (
           <button
             key={label}
@@ -136,28 +148,23 @@ function Questions({ slug }: { slug: string }) {
             aria-pressed={show === value}
             onClick={() => setSearchParam("show", value)}
             className={cn(
-              "bg-card focus-visible:ring-ring cursor-pointer rounded-xl border p-5 text-left outline-none focus-visible:ring-2",
+              statLink,
               value === null && "col-span-2 lg:col-span-1",
-              show === value ? "border-primary ring-primary ring-1" : "hover:border-ring",
+              show === value && "bg-accent shadow-[inset_0_-3px_0_var(--primary)]",
             )}
           >
-            <span className="text-muted-foreground block text-sm">{label}</span>
-            {count === undefined ? (
-              <Skeleton className="mt-2 h-9 w-12" />
-            ) : (
-              <span className="mt-1 block text-3xl font-semibold tabular-nums">{count}</span>
-            )}
+            <StatValue label={label} value={count} />
           </button>
         ))}
-      </div>
+      </StatGrid>
       {show === "not_helpful" && (
-        <p className="text-sm">
+        <p className="bg-accent text-accent-foreground rounded-lg px-4 py-3 text-sm">
           Answers that the person who asked marked as not helpful. The document may be outdated or
           unclear, or the answer may be wrong.
         </p>
       )}
       {show === "no_answer" && (
-        <p className="text-sm">
+        <p className="bg-accent text-accent-foreground rounded-lg px-4 py-3 text-sm">
           These are good hints for what to add.{" "}
           <Link href={`/t/${slug}/documents`} className="text-primary font-medium hover:underline">
             Go to documents
@@ -165,12 +172,12 @@ function Questions({ slug }: { slug: string }) {
         </p>
       )}
       {show === "error" && (
-        <p className="text-sm">
+        <p className="bg-accent text-accent-foreground rounded-lg px-4 py-3 text-sm">
           These never got as far as an answer, usually because the AI service was busy or
           unavailable. They don&apos;t mean a document is missing.
         </p>
       )}
-      <Card className="py-2">
+      <Card className="py-2 sm:py-2">
         {questions.error && !rows ? (
           <div className="py-4">
             <ErrorText error={questions.error} />
@@ -178,9 +185,9 @@ function Questions({ slug }: { slug: string }) {
         ) : !rows ? (
           <Skeleton className="my-3 h-24" />
         ) : rows.length === 0 ? (
-          <p className="text-muted-foreground py-8 text-center text-sm">
+          <EmptyState icon={MessagesSquare}>
             {show ? "No questions like this in this period." : "No questions in this period."}
-          </p>
+          </EmptyState>
         ) : (
           <ul aria-label="Questions" className="divide-y">
             {rows.map((row) => (

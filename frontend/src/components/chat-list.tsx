@@ -42,8 +42,8 @@ function grouped(chats: Conversation[]) {
 /** Your chats, beside the conversation on a wide screen. */
 export function ChatSidebar({ chats, activeId, onOpen }: Props) {
   return (
-    <aside className="sticky top-0 hidden max-h-dvh w-60 shrink-0 flex-col gap-4 self-start overflow-y-auto border-r px-3 py-8 xl:flex">
-      <Button variant="outline" className="justify-start" onClick={() => onOpen(null)}>
+    <aside className="bg-card/60 sticky top-0 hidden h-[calc(100dvh-3.25rem)] w-64 shrink-0 flex-col gap-5 self-start overflow-y-auto border-r px-3 py-5 xl:flex">
+      <Button variant="outline" className="shrink-0 justify-start" onClick={() => onOpen(null)}>
         <Plus /> New chat
       </Button>
       <nav aria-label="Your chats" className="space-y-4">
@@ -59,9 +59,9 @@ export function ChatSidebar({ chats, activeId, onOpen }: Props) {
                     title={chat.title}
                     onClick={(event) => openHere(event, () => onOpen(chat.id))}
                     className={cn(
-                      "focus-visible:ring-ring block truncate rounded-lg px-3 py-2 text-left text-sm outline-none focus-visible:ring-2",
+                      "focus-visible:ring-ring block truncate rounded-lg px-3 py-2 text-left text-sm transition-colors outline-none focus-visible:ring-2",
                       chat.id === activeId
-                        ? "bg-secondary font-medium"
+                        ? "bg-accent text-accent-foreground font-medium"
                         : "text-muted-foreground hover:bg-muted hover:text-foreground",
                     )}
                   >

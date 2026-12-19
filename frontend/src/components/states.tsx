@@ -1,6 +1,6 @@
 "use client";
 
-import { LoaderCircle } from "lucide-react";
+import { CircleAlert, LoaderCircle, Lock, TriangleAlert, type LucideIcon } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -16,7 +16,9 @@ export function Message({
   children,
   action,
   as: Heading = "h1",
+  icon: Icon = Lock,
 }: {
+  icon?: LucideIcon;
   title: string;
   children?: ReactNode;
   action?: ReactNode;
@@ -24,10 +26,31 @@ export function Message({
   as?: "h1" | "h2";
 }) {
   return (
-    <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-4 py-20 text-center">
-      <Heading className="text-lg font-semibold text-balance">{title}</Heading>
-      {children && <p className="text-muted-foreground text-pretty">{children}</p>}
-      {action && <div className="mt-2">{action}</div>}
+    <div className="mx-auto flex max-w-md flex-col items-center px-4 py-16 text-center">
+      <IconTile icon={Icon} />
+      <Heading className="mt-4 text-lg font-semibold tracking-tight text-balance">{title}</Heading>
+      {children && (
+        <p className="text-muted-foreground mt-1.5 text-[0.9375rem] text-pretty">{children}</p>
+      )}
+      {action && <div className="mt-5">{action}</div>}
+    </div>
+  );
+}
+
+export function IconTile({ icon: Icon }: { icon: LucideIcon }) {
+  return (
+    <span className="bg-card text-primary flex size-12 shrink-0 items-center justify-center rounded-xl border shadow-sm">
+      <Icon aria-hidden className="size-5" />
+    </span>
+  );
+}
+
+/** Nothing to list yet, said inside the place where the list will be. */
+export function EmptyState({ icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
+      <IconTile icon={icon} />
+      <p className="text-muted-foreground max-w-sm text-sm text-pretty">{children}</p>
     </div>
   );
 }
@@ -59,6 +82,7 @@ export function LoadError({ error, retry }: { error: Error; retry: () => void })
   return (
     <main role="alert">
       <Message
+        icon={TriangleAlert}
         title={error.message}
         action={
           status === 401 ? (
@@ -108,8 +132,9 @@ function SignInLink(props: { className?: string }) {
 
 export function InlineError({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <p role="alert" className={cn("text-destructive text-sm", className)}>
-      {children}
+    <p role="alert" className={cn("text-destructive flex items-start gap-1.5 text-sm", className)}>
+      <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <span className="min-w-0 wrap-anywhere">{children}</span>
     </p>
   );
 }

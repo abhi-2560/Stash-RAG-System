@@ -118,6 +118,23 @@ def test_me(client: TestClient, world) -> None:
     assert (owner["persona"], owner["tenant"]) == ("super_admin", None)
 
 
+def test_my_profile(client: TestClient, world) -> None:
+    member = client.get("/me/profile", headers=as_user("member_a")).json()
+    assert member["email"] == "member_a@example.com"
+    assert member["persona"] == "org_member"
+    assert member["status"] == "active"
+    assert member["clerkUserId"] == "user_member_a"
+    assert member["tenant"]["slug"] == "a"
+    assert member["permissions"] == ["documents:read", "query:run"]
+    assert member["createdAt"] is not None
+
+    owner = client.get("/me/profile", headers=as_user("owner")).json()
+    assert owner["persona"] == "super_admin"
+    assert owner["tenant"] is None
+    assert "members:disable" not in owner["permissions"]
+    assert "insights:read" in owner["permissions"]
+
+
 def test_disabled_user_is_refused_everywhere(client, session, world) -> None:
     world.member_a.status = "disabled"
     world.member_a.disabled_at = datetime.now(UTC)
