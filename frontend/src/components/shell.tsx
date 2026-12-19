@@ -27,6 +27,7 @@ import { Dialog } from "radix-ui";
 import { useState, type ReactNode } from "react";
 import { Avatar } from "@/components/page";
 import { Message } from "@/components/states";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -167,6 +168,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 <AccountMenu me={me.data} compact />
               </div>
             )}
+            <ThemeToggle />
             <Button
               type="button"
               variant="outline"

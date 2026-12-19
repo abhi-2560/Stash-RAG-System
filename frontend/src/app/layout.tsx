@@ -48,7 +48,19 @@ const appearance = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${instrument.variable} ${plexMono.variable} antialiased`}>
+    <html
+      lang="en"
+      className={`dark ${instrument.variable} ${plexMono.variable} antialiased`}
+      suppressHydrationWarning
+    >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              'try{if(localStorage.getItem("theme")==="light")document.documentElement.classList.remove("dark")}catch{}',
+          }}
+        />
+      </head>
       <body>
         <ClerkProvider
           signInUrl="/sign-in"

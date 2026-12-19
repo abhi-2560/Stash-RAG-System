@@ -2,8 +2,8 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-/* Follows the system setting; there is no toggle. */
-@custom-variant dark (@media (prefers-color-scheme: dark));
+/* Controlled by the .dark class on <html>; defaults to dark unless switched to light. */
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
   --color-background: var(--background);
@@ -46,7 +46,7 @@
 }
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --radius: 0.625rem;
   --background: #f7e7c6;
   --foreground: #141210;
@@ -56,7 +56,7 @@
   --popover-foreground: #141210;
   --primary: #141210;
   --primary-foreground: #f7e7c6;
-  --secondary: #ead6ad;
+  --secondary: #e2cb9c;
   --secondary-foreground: #141210;
   --muted: #eddab2;
   --muted-foreground: #594f42;
@@ -68,41 +68,40 @@
   --ring: #141210;
   --highlight: #e0a84b;
   --highlight-foreground: #141210;
-  --sidebar: #12110f;
-  --sidebar-foreground: #f7e7c6;
-  --sidebar-muted: #b8a98a;
-  --sidebar-accent: #23201c;
-  --sidebar-border: #2b2722;
+  --sidebar: #efe0be;
+  --sidebar-foreground: #141210;
+  --sidebar-muted: #594f42;
+  --sidebar-accent: #e0cb9d;
+  --sidebar-border: #d8c395;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #141210;
-    --foreground: #f7e7c6;
-    --card: #1d1a16;
-    --card-foreground: #f7e7c6;
-    --popover: #24201b;
-    --popover-foreground: #f7e7c6;
-    --primary: #f7e7c6;
-    --primary-foreground: #141210;
-    --secondary: #2b2620;
-    --secondary-foreground: #f7e7c6;
-    --muted: #25211c;
-    --muted-foreground: #bcae93;
-    --accent: #2e2922;
-    --accent-foreground: #f7e7c6;
-    --destructive: #e06253;
-    --border: #322c24;
-    --input: #423a30;
-    --ring: #f7e7c6;
-    --highlight: #e0a84b;
-    --highlight-foreground: #141210;
-    --sidebar: #0e0d0b;
-    --sidebar-foreground: #f7e7c6;
-    --sidebar-muted: #a89a80;
-    --sidebar-accent: #24201b;
-    --sidebar-border: #28231d;
-  }
+:root.dark {
+  color-scheme: dark;
+  --background: #141210;
+  --foreground: #f7e7c6;
+  --card: #1d1a16;
+  --card-foreground: #f7e7c6;
+  --popover: #24201b;
+  --popover-foreground: #f7e7c6;
+  --primary: #f7e7c6;
+  --primary-foreground: #141210;
+  --secondary: #2b2620;
+  --secondary-foreground: #f7e7c6;
+  --muted: #25211c;
+  --muted-foreground: #bcae93;
+  --accent: #2e2922;
+  --accent-foreground: #f7e7c6;
+  --destructive: #e06253;
+  --border: #322c24;
+  --input: #423a30;
+  --ring: #f7e7c6;
+  --highlight: #e0a84b;
+  --highlight-foreground: #141210;
+  --sidebar: #0e0d0b;
+  --sidebar-foreground: #f7e7c6;
+  --sidebar-muted: #a89a80;
+  --sidebar-accent: #24201b;
+  --sidebar-border: #28231d;
 }
 
 @layer base {

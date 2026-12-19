@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { LandingActions } from "@/components/landing-actions";
 import { Logo } from "@/components/shell";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 const STEPS = [
   [FileUp, "Upload", "Org admins add PDF, Word, HTML or Markdown files to the knowledge base."],
@@ -64,7 +65,8 @@ export function Landing() {
               </a>
             ))}
           </nav>
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-2">
+            <ThemeToggle />
             <Suspense>
               <LandingActions size="sm" />
             </Suspense>
