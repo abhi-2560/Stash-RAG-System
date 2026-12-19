@@ -1,18 +1,21 @@
 "use client";
 
-import { SignOutButton, UserButton } from "@clerk/nextjs";
+import { useClerk, useUser } from "@clerk/nextjs";
 import {
   BarChart3,
   Building2,
+  ChevronsUpDown,
   CircleDollarSign,
   Eye,
   FileText,
   History,
   House,
   LayoutDashboard,
+  LogOut,
   Menu,
   MessageSquare,
   ShieldCheck,
+  User,
   Users,
   UserX,
   X,
@@ -22,8 +25,17 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Dialog } from "radix-ui";
 import { useState, type ReactNode } from "react";
+import { Avatar } from "@/components/page";
 import { Message } from "@/components/states";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ApiError, type Me } from "@/lib/api";
 import { useMe, useTenants } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -72,9 +84,23 @@ function itemsFor(me: Me): Item[] {
 
 const ROLES = { super_admin: "Super admin", org_admin: "Org admin", org_member: "Member" };
 
+function useSignOut() {
+  const { signOut } = useClerk();
+  const [signingOut, setSigningOut] = useState(false);
+
+  function trigger() {
+    if (signingOut) return;
+    setSigningOut(true);
+    void signOut({ redirectUrl: "/" }).catch(() => setSigningOut(false));
+  }
+
+  return { signingOut, trigger };
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const me = useMe();
   const [open, setOpen] = useState(false);
+  const { signingOut, trigger: handleSignOut } = useSignOut();
 
   // No invitation, or a disabled account: there is nothing to navigate to.
   if (me.error instanceof ApiError && me.error.status === 403) {
@@ -100,48 +126,66 @@ export function Shell({ children }: { children: ReactNode }) {
       <aside className="bg-sidebar text-sidebar-foreground border-sidebar-border hidden w-64 shrink-0 flex-col border-r md:flex">
         <Sidebar me={me.data} />
       </aside>
-      <div className="bg-card flex items-center gap-2 border-b px-3 py-2 shadow-xs md:hidden">
-        <Dialog.Root open={open} onOpenChange={setOpen}>
-          <Dialog.Trigger asChild>
-            <Button variant="ghost" size="icon" aria-label="Open menu">
-              <Menu />
-            </Button>
-          </Dialog.Trigger>
-          <Dialog.Portal>
-            <Dialog.Overlay className="data-open:animate-in data-open:fade-in-0 fixed inset-0 z-40 bg-black/50" />
-            <Dialog.Content
-              aria-describedby={undefined}
-              className="bg-sidebar text-sidebar-foreground data-open:animate-in data-open:slide-in-from-left fixed inset-y-0 left-0 z-50 flex w-64 flex-col overscroll-contain shadow-lg"
-            >
-              <Dialog.Title className="sr-only">Menu</Dialog.Title>
-              <Dialog.Close asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="text-sidebar-muted hover:bg-sidebar-accent hover:text-sidebar-foreground dark:hover:bg-sidebar-accent absolute top-4 right-3"
-                  aria-label="Close menu"
-                >
-                  <X />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="bg-card flex h-13 shrink-0 items-center gap-2 border-b px-3 shadow-xs sm:px-6">
+          <div className="flex items-center gap-2 md:hidden">
+            <Dialog.Root open={open} onOpenChange={setOpen}>
+              <Dialog.Trigger asChild>
+                <Button variant="ghost" size="icon" aria-label="Open menu">
+                  <Menu />
                 </Button>
-              </Dialog.Close>
-              <Sidebar me={me.data} onNavigate={() => setOpen(false)} />
-            </Dialog.Content>
-          </Dialog.Portal>
-        </Dialog.Root>
-        <span className="flex items-center gap-2 font-semibold tracking-tight">
-          <Logo />
-          rag-lab
-        </span>
-        <div className="ml-auto flex size-7 items-center">
-          <UserButton />
+              </Dialog.Trigger>
+              <Dialog.Portal>
+                <Dialog.Overlay className="data-open:animate-in data-open:fade-in-0 fixed inset-0 z-40 bg-black/50" />
+                <Dialog.Content
+                  aria-describedby={undefined}
+                  className="bg-sidebar text-sidebar-foreground data-open:animate-in data-open:slide-in-from-left fixed inset-y-0 left-0 z-50 flex w-64 flex-col overscroll-contain shadow-lg"
+                >
+                  <Dialog.Title className="sr-only">Menu</Dialog.Title>
+                  <Dialog.Close asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-sidebar-muted hover:bg-sidebar-accent hover:text-sidebar-foreground dark:hover:bg-sidebar-accent absolute top-4 right-3"
+                      aria-label="Close menu"
+                    >
+                      <X />
+                    </Button>
+                  </Dialog.Close>
+                  <Sidebar me={me.data} onNavigate={() => setOpen(false)} />
+                </Dialog.Content>
+              </Dialog.Portal>
+            </Dialog.Root>
+            <span className="flex items-center gap-2 font-semibold tracking-tight">
+              <Logo />
+              rag-lab
+            </span>
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            {me.data && (
+              <div className="md:hidden">
+                <AccountMenu me={me.data} compact />
+              </div>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleSignOut}
+              disabled={signingOut}
+            >
+              <LogOut aria-hidden />
+              {signingOut ? "Signing out…" : "Sign out"}
+            </Button>
+          </div>
+        </header>
+        <div
+          id="content"
+          tabIndex={-1}
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto outline-none"
+        >
+          {children}
         </div>
-      </div>
-      <div
-        id="content"
-        tabIndex={-1}
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto outline-none"
-      >
-        {children}
       </div>
     </div>
   );
@@ -208,22 +252,74 @@ function Sidebar({ me, onNavigate }: { me?: Me; onNavigate?: () => void }) {
           ))}
       </nav>
       {me && (
-        <div className="border-sidebar-border flex items-center gap-3 border-t p-4">
-          {/* On a phone the account button is in the top bar. */}
-          {!onNavigate && (
-            <div className="flex size-7 items-center">
-              <UserButton />
-            </div>
-          )}
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium" title={me.email}>
-              {me.name || me.email}
-            </p>
-            <p className="text-sidebar-muted text-xs">{ROLES[me.persona]}</p>
-          </div>
+        <div className="border-sidebar-border border-t p-3">
+          <AccountMenu me={me} onNavigate={onNavigate} />
         </div>
       )}
     </>
+  );
+}
+
+function AccountMenu({
+  me,
+  compact = false,
+  onNavigate,
+}: {
+  me: Me;
+  compact?: boolean;
+  onNavigate?: () => void;
+}) {
+  const { user } = useUser();
+  const { signingOut, trigger: handleSignOut } = useSignOut();
+  const displayName = me.name || user?.fullName || me.email;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        {compact ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Account menu"
+            className="rounded-full"
+          >
+            <Avatar name={displayName} />
+          </Button>
+        ) : (
+          <button
+            type="button"
+            aria-label="Account menu"
+            className="hover:bg-sidebar-accent focus-visible:ring-sidebar-foreground/60 flex w-full cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors outline-none focus-visible:ring-2"
+          >
+            <Avatar name={displayName} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium" title={me.email}>
+                {displayName}
+              </span>
+              <span className="text-sidebar-muted block text-xs">{ROLES[me.persona]}</span>
+            </span>
+            <ChevronsUpDown aria-hidden className="text-sidebar-muted size-4 shrink-0" />
+          </button>
+        )}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align={compact ? "end" : "start"} side="top" className="w-60">
+        <DropdownMenuLabel className="font-normal">
+          <p className="truncate text-sm font-medium">{displayName}</p>
+          <p className="text-muted-foreground truncate text-xs">{me.email}</p>
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link href="/profile" onClick={onNavigate}>
+            <User aria-hidden />
+            View my profile
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={signingOut} onSelect={handleSignOut}>
+          <LogOut aria-hidden />
+          {signingOut ? "Signing out…" : "Sign out"}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -242,15 +338,16 @@ export function Logo({ inverted = false }: { inverted?: boolean }) {
 }
 
 function NoAccess({ title, children }: { title: string; children: ReactNode }) {
+  const { signingOut, trigger: handleSignOut } = useSignOut();
   return (
     <main role="alert" className="flex min-h-dvh items-center justify-center">
       <Message
         icon={UserX}
         title={title}
         action={
-          <SignOutButton>
-            <Button variant="outline">Log out</Button>
-          </SignOutButton>
+          <Button variant="outline" onClick={handleSignOut} disabled={signingOut}>
+            {signingOut ? "Logging out…" : "Log out"}
+          </Button>
         }
       >
         {children}

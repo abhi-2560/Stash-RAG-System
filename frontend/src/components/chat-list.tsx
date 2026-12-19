@@ -42,7 +42,7 @@ function grouped(chats: Conversation[]) {
 /** Your chats, beside the conversation on a wide screen. */
 export function ChatSidebar({ chats, activeId, onOpen }: Props) {
   return (
-    <aside className="bg-card/60 sticky top-0 hidden h-dvh w-64 shrink-0 flex-col gap-5 self-start overflow-y-auto border-r px-3 py-5 xl:flex">
+    <aside className="bg-card/60 sticky top-0 hidden h-[calc(100dvh-3.25rem)] w-64 shrink-0 flex-col gap-5 self-start overflow-y-auto border-r px-3 py-5 xl:flex">
       <Button variant="outline" className="shrink-0 justify-start" onClick={() => onOpen(null)}>
         <Plus /> New chat
       </Button>

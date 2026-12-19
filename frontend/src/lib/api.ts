@@ -9,6 +9,7 @@ export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000
 
 type Schemas = components["schemas"];
 export type Me = Schemas["MeOut"];
+export type Profile = Schemas["ProfileOut"];
 export type Document = Schemas["DocumentOut"];
 export type Answer = Schemas["QueryOut"];
 export type PastAnswer = Schemas["PastQueryOut"];

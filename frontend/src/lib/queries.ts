@@ -27,6 +27,7 @@ export function useConversationsQuery(slug: string) {
 
 export const keys = {
   me: ["me"] as const,
+  profile: ["me", "profile"] as const,
   documents: (slug: string) => ["documents", slug] as const,
   history: (slug: string) => ["history", slug] as const,
   conversations: (slug: string) => ["conversations", slug] as const,
@@ -40,6 +41,12 @@ export const keys = {
 export function useMe() {
   const api = useApi();
   return useQuery({ queryKey: keys.me, queryFn: () => unwrap(api.GET("/me")) });
+}
+
+/** Full profile details for the signed-in user. */
+export function useProfile() {
+  const api = useApi();
+  return useQuery({ queryKey: keys.profile, queryFn: () => unwrap(api.GET("/me/profile")) });
 }
 
 /** Members only read documents; org admins and the super admin change them. False until
