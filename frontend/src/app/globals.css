@@ -38,6 +38,8 @@
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-muted: var(--sidebar-muted);
   --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-active: var(--sidebar-active);
+  --color-sidebar-active-foreground: var(--sidebar-active-foreground);
   --color-sidebar-border: var(--sidebar-border);
   /* Depth, tinted with warm espresso ink so that it never looks grey. */
   --shadow-xs: 0 1px 2px oklch(0.2 0.02 75 / 0.07);
@@ -72,6 +74,8 @@
   --sidebar-foreground: #141210;
   --sidebar-muted: #594f42;
   --sidebar-accent: #e0cb9d;
+  --sidebar-active: #1a1919;
+  --sidebar-active-foreground: #f7e7c6;
   --sidebar-border: #d8c395;
 }
 
@@ -101,6 +105,8 @@
   --sidebar-foreground: #f7e7c6;
   --sidebar-muted: #a89a80;
   --sidebar-accent: #24201b;
+  --sidebar-active: #24201b;
+  --sidebar-active-foreground: #f7e7c6;
   --sidebar-border: #28231d;
 }
 

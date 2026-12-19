@@ -244,7 +244,7 @@ function Sidebar({ me, onNavigate }: { me?: Me; onNavigate?: () => void }) {
                 "group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                 ring,
                 active(path)
-                  ? "bg-sidebar-accent text-sidebar-foreground before:bg-highlight before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full"
+                  ? "bg-sidebar-active text-sidebar-active-foreground before:bg-highlight before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full"
                   : "text-sidebar-muted hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
               )}
             >
