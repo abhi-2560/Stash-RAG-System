@@ -1,15 +1,30 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Plus } from "lucide-react";
+import { Building2, ChevronRight, CirclePause, FileText, Plus, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ConfirmDialog, useDialog } from "@/components/confirm-dialog";
-import { Stat } from "@/components/home";
-import { Card, Page, PageHeader, StatusBadge } from "@/components/page";
+import {
+  Card,
+  MoreLink,
+  Page,
+  PageHeader,
+  SectionHeader,
+  Stat,
+  StatGrid,
+  StatusBadge,
+} from "@/components/page";
 import { OrgTabs } from "@/components/shell";
-import { DashboardLink, ErrorText, Loading, LoadError, Message } from "@/components/states";
+import {
+  DashboardLink,
+  EmptyState,
+  ErrorText,
+  Loading,
+  LoadError,
+  Message,
+} from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -63,25 +78,33 @@ function Dashboard() {
           </Button>
         }
       />
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Active organizations" value={summary.data?.activeTenants} href={to} />
-        <Stat label="Suspended" value={summary.data?.suspendedTenants} href={to} />
-        <Stat label="People" value={summary.data?.people} href={to} />
-        <Stat label="Documents" value={summary.data?.documents} href={to} />
-      </div>
+      <StatGrid className="grid-cols-2 lg:grid-cols-4">
+        <Stat
+          icon={Building2}
+          label="Active organizations"
+          value={summary.data?.activeTenants}
+          href={to}
+        />
+        <Stat
+          icon={CirclePause}
+          label="Suspended"
+          value={summary.data?.suspendedTenants}
+          href={to}
+        />
+        <Stat icon={Users} label="People" value={summary.data?.people} href={to} />
+        <Stat icon={FileText} label="Documents" value={summary.data?.documents} href={to} />
+      </StatGrid>
       <Card>
-        <div className="flex items-baseline justify-between">
-          <h2 className="font-semibold">Recent organizations</h2>
-          <Link href={to} className="text-primary text-sm font-medium hover:underline">
-            See all
-          </Link>
-        </div>
+        <SectionHeader
+          title="Recent organizations"
+          action={<MoreLink href={to}>See all</MoreLink>}
+        />
         {!newest ? (
           <Skeleton className="mt-3 h-16" />
         ) : newest.length === 0 ? (
-          <p className="text-muted-foreground mt-3 text-sm">
+          <EmptyState icon={Building2}>
             No organizations yet. Create one, then invite its first admin.
-          </p>
+          </EmptyState>
         ) : (
           <TenantList tenants={newest} />
         )}
@@ -97,8 +120,14 @@ function TenantList({ tenants }: { tenants: Tenant[] }) {
         <li key={tenant.id}>
           <Link
             href={`/admin/organizations/${tenant.slug}`}
-            className="hover:bg-muted focus-visible:ring-ring -mx-2 flex items-center gap-3 rounded-lg px-2 py-3 outline-none focus-visible:ring-2"
+            className="hover:bg-muted focus-visible:ring-ring group -mx-2 flex items-center gap-3 rounded-lg px-2 py-3 transition-colors outline-none focus-visible:ring-2"
           >
+            <span
+              aria-hidden
+              className="bg-secondary text-secondary-foreground flex size-9 shrink-0 items-center justify-center rounded-lg text-sm font-semibold uppercase"
+            >
+              {tenant.name[0]}
+            </span>
             <span className="min-w-0 flex-1">
               <span className="block font-medium wrap-anywhere">{tenant.name}</span>
               <span className="text-muted-foreground block font-mono text-xs wrap-anywhere">
@@ -106,7 +135,10 @@ function TenantList({ tenants }: { tenants: Tenant[] }) {
               </span>
             </span>
             <StatusBadge status={tenant.status} />
-            <ChevronRight className="text-muted-foreground size-4 shrink-0" aria-hidden />
+            <ChevronRight
+              className="text-muted-foreground size-4 shrink-0 transition-transform group-hover:translate-x-0.5"
+              aria-hidden
+            />
           </Link>
         </li>
       ))}
@@ -145,13 +177,13 @@ function OrganizationList() {
         }
       />
       {creating && <CreateTenant onCancel={() => setCreating(false)} />}
-      <Card className="py-2">
+      <Card className="py-2 sm:py-2">
         {!tenants.data ? (
           <Skeleton className="my-3 h-20" />
         ) : tenants.data.length === 0 ? (
-          <p className="text-muted-foreground py-6 text-center text-sm">
+          <EmptyState icon={Building2}>
             No organizations yet. Create one, then invite its first admin.
-          </p>
+          </EmptyState>
         ) : (
           <TenantList tenants={[...tenants.data]} />
         )}
@@ -317,8 +349,8 @@ function Settings({ tenant }: { tenant: Tenant }) {
           </Button>
         }
       />
-      <Card className="space-y-4">
-        <div>
+      <Card className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
+        <div className="min-w-0 flex-1 basis-64">
           <h2 className="font-semibold">Name</h2>
           <p className="text-muted-foreground mt-1 text-sm">
             Shown to its people. The address stays the same when you rename.
@@ -336,7 +368,7 @@ function Settings({ tenant }: { tenant: Tenant }) {
             Rename
           </Button>
         ) : (
-          <form onSubmit={submit} className="flex flex-wrap gap-2">
+          <form onSubmit={submit} className="flex basis-full flex-wrap gap-2">
             <Input
               aria-label="New name"
               autoFocus
@@ -356,10 +388,14 @@ function Settings({ tenant }: { tenant: Tenant }) {
             </Button>
           </form>
         )}
-        {rename.error && name !== null && <ErrorText error={rename.error} />}
+        {rename.error && name !== null && (
+          <div className="basis-full">
+            <ErrorText error={rename.error} />
+          </div>
+        )}
       </Card>
-      <Card className="space-y-4">
-        <div>
+      <Card className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
+        <div className="min-w-0 flex-1 basis-64">
           <div className="flex items-center gap-2">
             <h2 className="font-semibold">Access</h2>
             <StatusBadge status={tenant.status} />
@@ -389,7 +425,11 @@ function Settings({ tenant }: { tenant: Tenant }) {
             Make active
           </Button>
         )}
-        {activate.error && <ErrorText error={activate.error} />}
+        {activate.error && (
+          <div className="basis-full">
+            <ErrorText error={activate.error} />
+          </div>
+        )}
       </Card>
       <ConfirmDialog
         open={suspension.open}

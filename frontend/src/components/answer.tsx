@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchX } from "lucide-react";
 import { createContext, use, useId, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Components } from "react-markdown";
@@ -46,12 +47,15 @@ export function AnswerView({
 
   if (!answer.answered) {
     return (
-      <p className="text-muted-foreground max-w-prose">
-        {answer.answer}{" "}
-        {canEdit
-          ? "Try different words, or add a document that covers it."
-          : "Try different words, or ask your org admin to add a document that covers it."}
-      </p>
+      <div className="bg-card flex max-w-prose items-start gap-3 rounded-xl border p-4 shadow-xs">
+        <SearchX aria-hidden className="text-muted-foreground mt-0.5 size-5 shrink-0" />
+        <p className="text-muted-foreground min-w-0">
+          {answer.answer}{" "}
+          {canEdit
+            ? "Try different words, or add a document that covers it."
+            : "Try different words, or ask your org admin to add a document that covers it."}
+        </p>
+      </div>
     );
   }
   return (
@@ -103,11 +107,7 @@ function AnswerText({ answer, selected, onSelect }: { answer: Shown } & Omit<Cit
   const plugins = useMemo(() => [citationMarkers(citations)], [citations]);
   return (
     <CitingContext value={{ citations, selected, onSelect }}>
-      <Markdown
-        className="max-w-prose leading-relaxed"
-        rehypePlugins={plugins}
-        components={components}
-      >
+      <Markdown className="max-w-prose leading-7" rehypePlugins={plugins} components={components}>
         {answer.answer}
       </Markdown>
     </CitingContext>
@@ -163,11 +163,11 @@ function Source({
       id={id}
       className={cn(
         // The scroll margin keeps it clear of the question box at the bottom of the page.
-        "bg-card relative scroll-mt-2 scroll-mb-32 rounded-lg border py-2.5 pr-3 pl-11 text-sm",
-        open && "border-ring",
+        "bg-card relative scroll-mt-2 scroll-mb-40 rounded-xl border py-3 pr-3.5 pl-11 text-sm shadow-xs transition-[border-color,box-shadow]",
+        open && "border-ring shadow-sm",
       )}
     >
-      <span className="bg-highlight text-highlight-foreground absolute top-3 left-3 flex h-4.5 min-w-4.5 items-center justify-center rounded-sm px-1 text-xs font-semibold tabular-nums">
+      <span className="bg-highlight text-highlight-foreground absolute top-3.5 left-3.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-sm px-1 text-xs font-semibold tabular-nums">
         {number}
       </span>
       <p className="font-medium break-words">

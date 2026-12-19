@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation } from "@tanstack/react-query";
+import { LoaderCircle } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { ErrorText } from "@/components/states";
 import {
@@ -77,6 +78,7 @@ export function ConfirmDialog({
               run.mutate();
             }}
           >
+            {run.isPending && <LoaderCircle className="motion-safe:animate-spin" />}
             {confirm}
           </AlertDialogAction>
         </AlertDialogFooter>
