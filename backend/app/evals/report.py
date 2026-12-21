@@ -44,7 +44,8 @@ class RunView:
     label: str
     config: dict[str, Any]
     metrics: dict[str, float]
-    results: dict[str, dict[str, Any]]  # question key -> {"scores", "answer", "retrieved"}
+    # question key -> {"scores", "answer", "retrieved", "category"}
+    results: dict[str, dict[str, Any]]
 
 
 def summary_table(runs: list[RunView]) -> str:
@@ -59,6 +60,37 @@ def summary_table(runs: list[RunView]) -> str:
         cells = [label, *("-" if v is None else f"{v:.3f}".rstrip("0").rstrip(".") for v in values)]
         if changes:
             cells.append(_change(*values, higher_is_better))
+        lines.append(_row(cells))
+    return "\n".join(lines)
+
+
+# Shown per question category: where search and answers are strong or weak.
+CATEGORY_METRICS = [(f"recall@{K}", f"Recall@{K}"), ("correctness", "Correctness")]
+
+
+def category_table(runs: list[RunView]) -> str:
+    """Averages per question category, one column per run and metric."""
+    categories = sorted(
+        {result.get("category") or "-" for run in runs for result in run.results.values()}
+    )
+    header = ["Category", "Questions"]
+    for _, label in CATEGORY_METRICS:
+        header += [f"{label} {run.label}" if len(runs) > 1 else label for run in runs]
+    lines = [_row(header), _row(["---"] * len(header))]
+    for category in categories:
+        counts = {
+            sum((r.get("category") or "-") == category for r in run.results.values())
+            for run in runs
+        }
+        cells = [category, "/".join(str(count) for count in sorted(counts))]
+        for name, _ in CATEGORY_METRICS:
+            for run in runs:
+                values = [
+                    r["scores"][name]
+                    for r in run.results.values()
+                    if (r.get("category") or "-") == category and name in r["scores"]
+                ]
+                cells.append(f"{sum(values) / len(values):.3f}" if values else "-")
         lines.append(_row(cells))
     return "\n".join(lines)
 
@@ -85,7 +117,14 @@ def compare(before: RunView, after: RunView) -> str:
     parts += ["Settings that differ:", *(differences or ["- none"]), ""]
     if any("judge" in line for line in differences):
         parts += ["**The judge differs, so answer scores can't be compared.**", ""]
-    parts += [summary_table([before, after]), ""]
+    parts += [
+        summary_table([before, after]),
+        "",
+        "By category:",
+        "",
+        category_table([before, after]),
+        "",
+    ]
 
     worse, better = _changed_questions(before, after)
     for title, changes in (("Got worse", worse), ("Got better", better)):

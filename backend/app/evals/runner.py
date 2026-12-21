@@ -200,6 +200,7 @@ def evaluate(
         question=question.question,
         index=index,
         top_k=config.top_k,
+        mode=config.search,
     )
     scores: dict[str, Any] = retrieval_scores(
         evidence_passages(question.evidence),

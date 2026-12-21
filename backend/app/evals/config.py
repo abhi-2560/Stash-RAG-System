@@ -4,12 +4,12 @@ baseline.yaml always measures the app as it ships."""
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.config import DEFAULT_ANSWER_MODEL, REPO_ROOT
+from app.config import DEFAULT_ANSWER_MODEL, REPO_ROOT, get_settings
 from app.documents.chunking import CHUNKER
 from app.documents.indexes import DEFAULTS
 from app.evals.judge import JUDGE_VERSION
@@ -29,6 +29,7 @@ class ExperimentConfig(BaseModel):
     overlap: int = Field(default=DEFAULTS["overlap"], ge=0)
     embed_model: str = DEFAULTS["embed_model"]
     top_k: int = Field(default=TOP_K, ge=1, le=40)
+    search: Literal["vector", "hybrid"] = Field(default_factory=lambda: get_settings().search_mode)
     answer_model: str = DEFAULT_ANSWER_MODEL
     # Not a stronger model: gemini-3.6-flash allows 20 free requests a day, a run needs ~42.
     judge_model: str = "gemini-3.1-flash-lite"

@@ -2,6 +2,7 @@ import base64
 import binascii
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -32,6 +33,9 @@ class Settings(BaseSettings):
         "gemini-3.5-flash-lite": (0.30, 2.50),
         "gemini-embedding-001": (0.15, 0.0),
     }
+    # How questions find chunks: "vector" (by meaning) or "hybrid" (by meaning and by words,
+    # merged). See docs/hybrid-search.md.
+    search_mode: Literal["vector", "hybrid"] = "vector"
 
     @field_validator("database_url")
     @classmethod

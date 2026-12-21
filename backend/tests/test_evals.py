@@ -5,9 +5,11 @@ from pathlib import Path
 
 import pytest
 from conftest import FakeLLM
+from pydantic import ValidationError
 from sqlalchemy import Engine, delete, func, select, text
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db.models import Document, EvalDataset, EvalQuestion, EvalResult, EvalRun, Tenant
 from app.documents.indexes import DEFAULTS
 from app.evals import labels, report, runner
@@ -134,14 +136,34 @@ def test_all_configs_are_valid_and_uniquely_named() -> None:
     assert len({c.hash for c in configs}) == len(configs)
 
 
-def test_golden_dataset_quotes_exist() -> None:
+@pytest.mark.parametrize(("name", "count"), [("kubernetes-v1", 50), ("kubernetes-v2", 68)])
+def test_golden_dataset_quotes_exist(name: str, count: int) -> None:
     corpus = read_corpus(EVALS_DIR / "corpus")
-    questions = read_questions(EVALS_DIR / "datasets" / "kubernetes-v1.jsonl")
-    assert len(questions) == 50
+    questions = read_questions(EVALS_DIR / "datasets" / f"{name}.jsonl")
+    assert len(questions) == count
     for question in questions:
         for evidence in question.evidence:
             for quote in (evidence, *evidence.also):
                 assert find_quote(corpus[quote.doc], quote.quote), question.id
+
+
+def test_v2_keeps_every_v1_question_unchanged() -> None:
+    """So scores on the shared questions stay comparable between the two."""
+    v1, v2 = (
+        (EVALS_DIR / "datasets" / f"kubernetes-{v}.jsonl").read_text().splitlines()
+        for v in ("v1", "v2")
+    )
+    assert v2[: len(v1)] == v1
+
+
+def test_search_mode_follows_the_app_unless_chosen(monkeypatch) -> None:
+    assert ExperimentConfig(name="a").search == "vector"
+    assert ExperimentConfig(name="a", search="hybrid").search == "hybrid"
+    assert ExperimentConfig(name="a", search="hybrid").hash != ExperimentConfig(name="a").hash
+    monkeypatch.setattr(get_settings(), "search_mode", "hybrid")
+    assert ExperimentConfig(name="a").search == "hybrid"
+    with pytest.raises(ValidationError):
+        ExperimentConfig(name="a", search="bm25")
 
 
 def test_config_hash_ignores_only_the_name() -> None:
@@ -351,6 +373,15 @@ def test_ci_runs_offline_from_exported_embeddings(db, engine, root, tmp_path) ->
         start(db, root, OfflineLLM(), retrieval_only=True, embed_model="another")
 
 
+def test_hybrid_retrieval_only_run_needs_no_model(db, engine, root) -> None:
+    llm = EvalLLM()
+    run_id = start(db, root, llm, retrieval_only=True, search="hybrid")
+    assert finish(engine, llm, run_id)
+    run = db.get_one(EvalRun, run_id)
+    assert run.config["search"] == "hybrid"
+    assert (run.summary_metrics["recall@5"], llm.calls) == (1, 0)
+
+
 # --- Reports and the gate ---
 
 
@@ -372,6 +403,25 @@ def test_compare() -> None:
     assert "`q1`: correctness 1.00 → 0.50" in result
     assert "can't be compared" in result  # the judge changed
     assert "Not comparable" in report.compare(before, run_view(dataset_hash="other"))
+
+
+def test_scores_by_category() -> None:
+    def results(*rows):
+        return {key: {"category": category, "scores": scores} for key, category, scores in rows}
+
+    before = run_view(
+        "a",
+        results=results(
+            ("q1", "factual", {"recall@5": 1.0, "correctness": 1.0}),
+            ("q2", "factual", {"recall@5": 0.5, "correctness": 0.5}),
+            ("q3", "exact_term", {"recall@5": 0.0}),
+        ),
+    )
+    after = run_view("b", results=results(("q3", "exact_term", {"recall@5": 1.0})))
+    table = report.category_table([before, after])
+    assert "| exact_term | 1 | 0.000 | 1.000 | - | - |" in table
+    assert "| factual | 0/2 | 0.750 | - | 0.750 | - |" in table
+    assert "By category" in report.compare(before, after)
 
 
 def test_gate() -> None:

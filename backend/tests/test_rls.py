@@ -114,6 +114,22 @@ def test_search_with_the_wrong_tenant_passed_in_finds_nothing(as_app: Session, d
     assert [hit.content for hit in own] == ["secret of a"]
 
 
+def test_keyword_search_with_the_wrong_tenant_passed_in_finds_nothing(as_app, data) -> None:
+    scope_to_tenant(as_app, data.world.a.id)
+    store = PgVectorStore(as_app)
+    for tenant, index, found in (
+        ("b", data.index["b"], []),
+        ("a", data.index["a"], ["secret of a"]),
+    ):
+        hits = store.keyword_search(
+            tenant_id=getattr(data.world, tenant).id,
+            index_version_id=index,
+            question="secret",
+            limit=5,
+        )
+        assert [hit.content for hit in hits] == found
+
+
 def test_another_tenants_document_cant_be_fetched_by_id(as_app: Session, data) -> None:
     scope_to_tenant(as_app, data.world.a.id)
     assert as_app.scalar(select(Document).where(Document.id == data.world.doc_b.id)) is None

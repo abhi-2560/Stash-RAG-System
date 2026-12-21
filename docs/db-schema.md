@@ -237,7 +237,7 @@ Each version gets its own partial HNSW index on `chunks`, named `chunks_hnsw_v<i
 | `char_start`, `char_end` | int | NOT NULL, `CHECK (char_start >= 0 AND char_end > char_start)` |
 | `page` | int | NULL |
 | `embedding` | vector(1024) | NOT NULL |
-| `content_tsv` | tsvector | `GENERATED ALWAYS AS (to_tsvector('english', content)) STORED` |
+| `content_tsv` | tsvector | `GENERATED ALWAYS AS (to_tsvector('english', content)) STORED`; used by keyword search in hybrid mode ([hybrid-search.md](hybrid-search.md)) |
 | `doc_title`, `doc_type` | text | NOT NULL, copied from the document so search needs no join; updated in the same transaction as the document |
 
 Foreign keys:

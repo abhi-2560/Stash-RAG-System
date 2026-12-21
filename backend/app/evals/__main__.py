@@ -65,6 +65,13 @@ def view(session: Session, run: EvalRun) -> report.RunView:
         raise fail(f"run {str(run.id)[:8]} is {run.status}; finish it with ./rag-eval resume")
     keys = question_key(run.dataset_id, run.config["dataset"])
     rows = session.scalars(select(EvalResult).where(EvalResult.run_id == run.id)).all()
+    categories = dict(
+        session.execute(
+            select(EvalQuestion.id, EvalQuestion.category).where(
+                EvalQuestion.dataset_id == run.dataset_id
+            )
+        ).all()
+    )
     return report.RunView(
         label=f"{run.config['name']} ({str(run.id)[:8]})",
         config=run.config,
@@ -74,6 +81,7 @@ def view(session: Session, run: EvalRun) -> report.RunView:
                 "scores": row.scores,
                 "answer": row.answer,
                 "retrieved": row.retrieved,
+                "category": categories.get(row.question_id),
             }
             for row in rows
         },
@@ -86,7 +94,10 @@ def finish(run_id: UUID, workers: int) -> None:
         raise fail(f"Progress is saved. Continue with: ./rag-eval resume {short}", PAUSED)
     with Session(get_owner_engine()) as session:
         result = view(session, session.get_one(EvalRun, run_id))
-        typer.echo(f"\n{report.summary_table([result])}\n\nFell short:\n{report.problems(result)}")
+        typer.echo(
+            f"\n{report.summary_table([result])}\n\nBy category:\n\n"
+            f"{report.category_table([result])}\n\nFell short:\n{report.problems(result)}"
+        )
         typer.echo(f"\nRun {short} completed.")
 
 
@@ -145,7 +156,10 @@ def show(run: RunArg) -> None:
     """Show one run's scores and the questions that fell short."""
     with Session(get_owner_engine()) as session:
         result = view(session, find_run(session, run))
-    typer.echo(f"{report.summary_table([result])}\n\nFell short:\n{report.problems(result)}")
+    typer.echo(
+        f"{report.summary_table([result])}\n\nBy category:\n\n"
+        f"{report.category_table([result])}\n\nFell short:\n{report.problems(result)}"
+    )
 
 
 @app.command()

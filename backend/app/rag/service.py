@@ -6,17 +6,19 @@ from collections.abc import Generator, Sequence
 from dataclasses import asdict, dataclass
 from datetime import timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import and_, func, select, tuple_
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db.models import Query, QueryFeedback, User
 from app.documents.indexes import get_active_index
 from app.providers.llm import Generation, LLMClient, LLMError, LLMUnavailable, StreamingLLM
 from app.providers.vector_store import Hit, PgVectorStore
 from app.rag import conversations, followup
+from app.rag.fusion import fuse
 from app.rag.prompt import (
     CITE_REMINDER,
     SCHEMA,
@@ -32,6 +34,9 @@ from app.usage.metering import MeteredLLM
 logger = logging.getLogger(__name__)
 
 TOP_K = 8
+# In hybrid search, how many chunks each search offers to the merge.
+CANDIDATES = 30
+SearchMode = Literal["vector", "hybrid"]
 NO_ANSWER = "I couldn't find an answer to that in your documents."
 
 
@@ -100,14 +105,25 @@ def retrieve(
     question: str,
     index: SearchIndex,
     top_k: int = TOP_K,
+    mode: SearchMode | None = None,
 ) -> list[Hit]:
-    """The closest chunks, best first. Ends the transaction before the model call, so a slow
-    one doesn't tie up a database connection."""
+    """The best chunks, best first: by meaning, or in hybrid mode by meaning and by words,
+    merged. The mode is the app's setting unless given. Ends the transaction before the model
+    call, so a slow one doesn't tie up a database connection."""
+    mode = mode or get_settings().search_mode
     session.commit()
     vector = llm.embed_query(index.embed_model, question)
-    hits = PgVectorStore(session).search(
-        tenant_id=tenant_id, index_version_id=index.version_id, embedding=vector, limit=top_k
-    )
+    store = PgVectorStore(session)
+    where = {"tenant_id": tenant_id, "index_version_id": index.version_id}
+    if mode == "hybrid":
+        candidates = max(CANDIDATES, top_k)
+        hits = fuse(
+            store.search(**where, embedding=vector, limit=candidates),
+            store.keyword_search(**where, question=question, limit=candidates),
+            limit=top_k,
+        )
+    else:
+        hits = store.search(**where, embedding=vector, limit=top_k)
     session.commit()
     return hits
 

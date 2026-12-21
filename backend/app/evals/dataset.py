@@ -17,7 +17,7 @@ from app.evals.metrics import Passage
 from app.tenants import service as tenants
 
 NAMESPACE = UUID("6f1c7c1e-5a3f-4f0e-9d59-3f7b8f0a2c11")
-CATEGORIES = ("factual", "multi_hop", "unanswerable", "ambiguous", "injection")
+CATEGORIES = ("factual", "multi_hop", "unanswerable", "ambiguous", "injection", "exact_term")
 
 
 class DatasetError(Exception):
